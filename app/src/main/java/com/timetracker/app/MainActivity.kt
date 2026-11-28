@@ -62,6 +62,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     val recordState by vm.recordState.collectAsState()
     val observeState by vm.observeState.collectAsState()
     val recommendState by vm.recommendState.collectAsState()
+    val activeEntries by vm.activeEntries.collectAsState()
     val recentEntries by vm.recentEntries.collectAsState()
     val allNodes by vm.allNodes.collectAsState()
     val logs by vm.filteredLogs.collectAsState()
@@ -133,6 +134,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             when (selectedTab) {
                 0 -> RecordScreen(
                     state = recordState,
+                    activeEntries = activeEntries,
                     recentEntries = recentEntries,
                     allNodes = allNodes,
                     onToggleMic = {
@@ -155,6 +157,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     onParseManual = { vm.parseTranscript(recordState.manualInput) },
                     onConfirmSave = vm::savePendingActivity,
                     onDismissPending = vm::dismissPending,
+                    onEndActiveNow = vm::endActiveEntryNow,
                     onDeleteEntry = vm::deleteEntry,
                     onSeedDemo = vm::seedDemoDay
                 )

@@ -23,14 +23,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -41,17 +43,23 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.ui.RecordUiState
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -60,6 +68,7 @@ import java.util.Locale
 @Composable
 fun RecordScreen(
     state: RecordUiState,
+    activeEntries: List<TimeEntryEntity>,
     recentEntries: List<TimeEntryEntity>,
     allNodes: List<ActivityNodeEntity>,
     onToggleMic: () -> Unit,
@@ -67,6 +76,7 @@ fun RecordScreen(
     onParseManual: () -> Unit,
     onConfirmSave: () -> Unit,
     onDismissPending: () -> Unit,
+    onEndActiveNow: (Long) -> Unit,
     onDeleteEntry: (Long) -> Unit,
     onSeedDemo: () -> Unit
 ) {
@@ -74,6 +84,15 @@ fun RecordScreen(
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
     val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
+
+    // Tick every second only when an activity is actively running
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activeEntries.isNotEmpty()) {
+        while (activeEntries.isNotEmpty()) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -91,6 +110,75 @@ fun RecordScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Live In-Progress Activities (Started separately, waiting for End)
+        if (activeEntries.isNotEmpty()) {
+            item {
+                Text(
+                    text = "In Progress",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            items(activeEntries, key = { "active_${it.id}" }) { active ->
+                val leaf = nodeMap[active.nodeId]
+                val parent = leaf?.parentId?.let { nodeMap[it] }
+                val startStr = Instant.ofEpochMilli(active.startEpochMs).atZone(zone).format(timeFormatter)
+                val elapsedSec = ((nowMs - active.startEpochMs) / 1000L).coerceAtLeast(0L)
+                val elapsedFormatted = String.format(
+                    Locale.ROOT,
+                    "%02d:%02d:%02d",
+                    elapsedSec / 3600,
+                    (elapsedSec % 3600) / 60,
+                    elapsedSec % 60
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (parent != null) "${parent.canonicalName} → ${leaf.canonicalName}" else (leaf?.canonicalName ?: "Activity"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Started $startStr",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = elapsedFormatted,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Button(
+                            onClick = { onEndActiveNow(active.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("End")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Voice Recorder Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -142,13 +230,17 @@ fun RecordScreen(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (state.isListening) "Listening... Speak activity & time" else "Tap to speak activity start & end time",
+                        text = when {
+                            state.isListening -> "Listening..."
+                            activeEntries.isNotEmpty() -> "Tap to say \"Done\" or start another activity"
+                            else -> "Tap to start an activity by voice"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "e.g. \"Feeding baby from 9:00 AM to 9:30 AM\" or \"Baby eating 2pm to 2:45pm\"",
+                        text = "Start: \"Feeding baby\" or \"Start coding at 2:15 PM\"\nEnd later: \"Done\", \"Stop\", or \"End feeding baby\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -176,7 +268,7 @@ fun RecordScreen(
                             value = state.manualInput,
                             onValueChange = onManualInputChanged,
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("Or type: Cuddling baby 14:00 to 14:30") },
+                            placeholder = { Text("Or type: \"Feeding baby\" or \"Done\"") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp)
                         )
@@ -185,7 +277,7 @@ fun RecordScreen(
                             onClick = onParseManual,
                             enabled = state.manualInput.isNotBlank()
                         ) {
-                            Icon(Icons.Default.Send, contentDescription = "Parse text")
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Submit text")
                         }
                     }
                 }
@@ -239,7 +331,7 @@ fun RecordScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Confirm Parsed Activity",
+                            text = "Confirm Past Activity",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -284,7 +376,7 @@ fun RecordScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Recent Recorded Activities",
+                    text = "Completed Activities",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -297,7 +389,7 @@ fun RecordScreen(
         if (recentEntries.isEmpty()) {
             item {
                 Text(
-                    text = "No activities recorded yet. Tap the microphone above or load a sample day to explore the dynamic activity tree.",
+                    text = "No completed activities yet. Say \"Feeding baby\" to start one now, then say \"Done\" when finished.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -307,7 +399,7 @@ fun RecordScreen(
                 val leaf = nodeMap[entry.nodeId]
                 val parent = leaf?.parentId?.let { nodeMap[it] }
                 val startStr = Instant.ofEpochMilli(entry.startEpochMs).atZone(zone).format(timeFormatter)
-                val endStr = Instant.ofEpochMilli(entry.endEpochMs).atZone(zone).format(timeFormatter)
+                val endStr = entry.endEpochMs?.let { Instant.ofEpochMilli(it).atZone(zone).format(timeFormatter) } ?: "Now"
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),

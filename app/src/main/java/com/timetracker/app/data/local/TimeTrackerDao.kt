@@ -23,10 +23,19 @@ interface TimeTrackerDao {
     suspend fun updateNode(node: ActivityNodeEntity)
 
     // --- Time Entries ---
+    @Query("SELECT * FROM time_entries WHERE endEpochMs IS NULL ORDER BY startEpochMs DESC")
+    fun observeActiveEntries(): Flow<List<TimeEntryEntity>>
+
+    @Query("SELECT * FROM time_entries WHERE endEpochMs IS NULL ORDER BY startEpochMs DESC")
+    suspend fun getActiveEntries(): List<TimeEntryEntity>
+
+    @Query("UPDATE time_entries SET endEpochMs = :endEpochMs, rawTranscript = :updatedTranscript WHERE id = :entryId")
+    suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String)
+
     @Query(
         """
         SELECT * FROM time_entries
-        WHERE startEpochMs >= :fromEpochMs AND startEpochMs < :toEpochMs
+        WHERE endEpochMs IS NOT NULL AND startEpochMs >= :fromEpochMs AND startEpochMs < :toEpochMs
         ORDER BY startEpochMs DESC
         """
     )
@@ -35,13 +44,13 @@ interface TimeTrackerDao {
     @Query(
         """
         SELECT * FROM time_entries
-        WHERE startEpochMs >= :fromEpochMs AND startEpochMs < :toEpochMs
+        WHERE endEpochMs IS NOT NULL AND startEpochMs >= :fromEpochMs AND startEpochMs < :toEpochMs
         ORDER BY startEpochMs ASC
         """
     )
     suspend fun getEntriesInRange(fromEpochMs: Long, toEpochMs: Long): List<TimeEntryEntity>
 
-    @Query("SELECT * FROM time_entries ORDER BY startEpochMs DESC LIMIT :limit")
+    @Query("SELECT * FROM time_entries WHERE endEpochMs IS NOT NULL ORDER BY startEpochMs DESC LIMIT :limit")
     fun observeRecentEntries(limit: Int = 50): Flow<List<TimeEntryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

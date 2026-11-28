@@ -35,6 +35,7 @@ data class ActivityNodeEntity(
 
 /**
  * A recorded time interval linked to a leaf (or category) node in the activity tree.
+ * When `endEpochMs == null`, the activity is currently in progress.
  */
 @Entity(
     tableName = "time_entries",
@@ -53,13 +54,19 @@ data class TimeEntryEntity(
     val nodeId: Long,
     val rawTranscript: String,
     val startEpochMs: Long,
-    val endEpochMs: Long,
+    val endEpochMs: Long? = null,
     val zoneId: String,
     val localeTag: String,
     val createdAtEpochMs: Long = System.currentTimeMillis()
 ) {
+    val isActive: Boolean
+        get() = endEpochMs == null
+
     val durationMinutes: Long
-        get() = ((endEpochMs - startEpochMs).coerceAtLeast(0L)) / 60_000L
+        get() {
+            val end = endEpochMs ?: System.currentTimeMillis()
+            return ((end - startEpochMs).coerceAtLeast(0L)) / 60_000L
+        }
 }
 
 /**

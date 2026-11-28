@@ -170,8 +170,9 @@ object TimeWindowAnalytics {
         val timelineBlocks = if (preset == TimeWindowPreset.DAILY) {
             entries.mapNotNull { entry ->
                 val leaf = nodeById[entry.nodeId] ?: return@mapNotNull null
+                val endMs = entry.endEpochMs ?: System.currentTimeMillis()
                 val startZdt = Instant.ofEpochMilli(entry.startEpochMs).atZone(zoneId)
-                val endZdt = Instant.ofEpochMilli(entry.endEpochMs).atZone(zoneId)
+                val endZdt = Instant.ofEpochMilli(endMs).atZone(zoneId)
                 val startFrac = startZdt.hour + startZdt.minute / 60f
                 val endFrac = (endZdt.hour + endZdt.minute / 60f).coerceAtLeast(startFrac + 0.15f).coerceAtMost(24f)
                 TimelineBlock(

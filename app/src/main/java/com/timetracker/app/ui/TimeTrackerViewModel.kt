@@ -98,6 +98,9 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     val allNodes: StateFlow<List<ActivityNodeEntity>> = dao.observeAllNodes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val activeEntries: StateFlow<List<TimeEntryEntity>> = dao.observeActiveEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recentEntries: StateFlow<List<TimeEntryEntity>> = dao.observeRecentEntries(30)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -170,6 +173,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             locale = Locale.getDefault()
         )
         when (result) {
+            is ParseResult.StartActivity -> startActivityImmediately(result)
+            is ParseResult.EndActivity -> endActivityFromVoice(result)
             is ParseResult.Success -> {
                 _recordState.update {
                     it.copy(
@@ -191,6 +196,122 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                         errorMessage = result.reason
                     )
                 }
+            }
+        }
+    }
+
+    private fun startActivityImmediately(cmd: ParseResult.StartActivity) {
+        viewModelScope.launch {
+            runCatching {
+                val outcome = app.categorizer.categorizeAndPersist(cmd.activityPhrase)
+                dao.insertEntry(
+                    TimeEntryEntity(
+                        nodeId = outcome.leafNode.id,
+                        rawTranscript = cmd.rawTranscript,
+                        startEpochMs = cmd.startEpochMs,
+                        endEpochMs = null,
+                        zoneId = cmd.zoneId,
+                        localeTag = cmd.localeTag
+                    )
+                )
+                logger.info(
+                    "Record",
+                    "Started active activity",
+                    mapOf(
+                        "branch" to outcome.parentNode.canonicalName,
+                        "leaf" to outcome.leafNode.canonicalName,
+                        "matchType" to outcome.matchType.name
+                    )
+                )
+                _recordState.update {
+                    it.copy(
+                        isListening = false,
+                        liveTranscript = "",
+                        manualInput = "",
+                        pendingParsed = null,
+                        lastSavedOutcome = outcome,
+                        statusMessage = "Started: ${outcome.parentNode.canonicalName} → ${outcome.leafNode.canonicalName}",
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { ex ->
+                logger.error("Record", "Failed to start activity", ex)
+                _recordState.update { it.copy(isListening = false, errorMessage = "Start failed: ${ex.message}") }
+            }
+        }
+    }
+
+    private fun endActivityFromVoice(cmd: ParseResult.EndActivity) {
+        viewModelScope.launch {
+            runCatching {
+                val actives = dao.getActiveEntries()
+                if (actives.isEmpty()) {
+                    logger.warn("Record", "END voice command received with no active session", mapOf("raw" to cmd.rawTranscript))
+                    _recordState.update {
+                        it.copy(
+                            isListening = false,
+                            liveTranscript = "",
+                            manualInput = "",
+                            errorMessage = "No active activity running to end. Start one first (e.g. \"Feeding baby\")."
+                        )
+                    }
+                    return@launch
+                }
+
+                val nodesById = dao.getAllNodes().associateBy { it.id }
+                val target = if (cmd.activityPhrase != null) {
+                    val needle = cmd.activityPhrase.lowercase(Locale.ROOT)
+                    actives.firstOrNull { entry ->
+                        val node = nodesById[entry.nodeId]
+                        node != null && (
+                            node.canonicalName.lowercase(Locale.ROOT).contains(needle) ||
+                                node.aliases.lowercase(Locale.ROOT).contains(needle)
+                            )
+                    } ?: actives.first()
+                } else {
+                    actives.first()
+                }
+
+                val safeEndMs = cmd.endEpochMs.coerceAtLeast(target.startEpochMs + 60_000L)
+                val combinedTranscript = "${target.rawTranscript} | End: ${cmd.rawTranscript}"
+                dao.completeEntry(target.id, safeEndMs, combinedTranscript)
+                val leafName = nodesById[target.nodeId]?.canonicalName ?: "Activity"
+                val mins = (safeEndMs - target.startEpochMs) / 60_000L
+                logger.info(
+                    "Record",
+                    "Completed active activity via voice",
+                    mapOf("entryId" to target.id, "activity" to leafName, "minutes" to mins)
+                )
+                _recordState.update {
+                    it.copy(
+                        isListening = false,
+                        liveTranscript = "",
+                        manualInput = "",
+                        pendingParsed = null,
+                        statusMessage = "Ended $leafName (${TimeWindowAnalytics.formatDuration(mins)})",
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { ex ->
+                logger.error("Record", "Failed to end active activity", ex)
+                _recordState.update { it.copy(isListening = false, errorMessage = "End failed: ${ex.message}") }
+            }
+        }
+    }
+
+    fun endActiveEntryNow(entryId: Long) {
+        viewModelScope.launch {
+            runCatching {
+                val target = dao.getActiveEntries().firstOrNull { it.id == entryId } ?: return@launch
+                val endMs = System.currentTimeMillis().coerceAtLeast(target.startEpochMs + 60_000L)
+                dao.completeEntry(entryId, endMs, target.rawTranscript)
+                val mins = (endMs - target.startEpochMs) / 60_000L
+                logger.info("Record", "Completed active activity via End Now button", mapOf("entryId" to entryId, "minutes" to mins))
+                _recordState.update {
+                    it.copy(statusMessage = "Completed activity (${TimeWindowAnalytics.formatDuration(mins)})", errorMessage = null)
+                }
+            }.onFailure { ex ->
+                logger.error("Record", "Failed to complete active entry", ex)
             }
         }
     }

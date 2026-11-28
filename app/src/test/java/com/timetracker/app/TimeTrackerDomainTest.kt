@@ -52,6 +52,36 @@ class TimeTrackerDomainTest {
     }
 
     @Test
+    fun voiceParser_parsesSeparateStartAndEndCommands() {
+        val parser = VoiceInputParser()
+
+        val startNow = parser.parse("Start feeding baby", fixedNow, testZone, Locale.US)
+        assertTrue(startNow is ParseResult.StartActivity)
+        assertEquals("feeding baby", (startNow as ParseResult.StartActivity).activityPhrase)
+        assertEquals(fixedNow.toInstant().toEpochMilli(), startNow.startEpochMs)
+
+        val startAtTime = parser.parse("Feeding baby at 2:15 PM", fixedNow, testZone, Locale.US)
+        assertTrue(startAtTime is ParseResult.StartActivity)
+        assertEquals("Feeding baby", (startAtTime as ParseResult.StartActivity).activityPhrase)
+        assertEquals(
+            ZonedDateTime.of(2026, 11, 28, 14, 15, 0, 0, testZone).toInstant().toEpochMilli(),
+            startAtTime.startEpochMs
+        )
+
+        val endGeneric = parser.parse("Done", fixedNow, testZone, Locale.US)
+        assertTrue(endGeneric is ParseResult.EndActivity)
+        assertEquals(null, (endGeneric as ParseResult.EndActivity).activityPhrase)
+
+        val endNamed = parser.parse("Finished feeding baby at 2:45 PM", fixedNow, testZone, Locale.US)
+        assertTrue(endNamed is ParseResult.EndActivity)
+        assertEquals("feeding baby", (endNamed as ParseResult.EndActivity).activityPhrase)
+        assertEquals(
+            ZonedDateTime.of(2026, 11, 28, 14, 45, 0, 0, testZone).toInstant().toEpochMilli(),
+            endNamed.endEpochMs
+        )
+    }
+
+    @Test
     fun categorizer_groupsBabyActivitiesAndMergesSynonymsAndGrowsDynamically() = runTest {
         val fakeDao = InMemoryDao()
         val categorizer = ActivityTreeCategorizer(fakeDao)
@@ -140,6 +170,9 @@ class TimeTrackerDomainTest {
             if (idx >= 0) nodes[idx] = node
         }
 
+        override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
+        override suspend fun getActiveEntries(): List<TimeEntryEntity> = emptyList()
+        override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String) = Unit
         override fun observeEntriesInRange(fromEpochMs: Long, toEpochMs: Long): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getEntriesInRange(fromEpochMs: Long, toEpochMs: Long): List<TimeEntryEntity> = emptyList()
         override fun observeRecentEntries(limit: Int): Flow<List<TimeEntryEntity>> = flowOf(emptyList())

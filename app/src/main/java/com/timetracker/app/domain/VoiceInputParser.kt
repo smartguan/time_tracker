@@ -18,20 +18,37 @@ data class ParsedActivityInput(
 )
 
 sealed class ParseResult {
+    data class StartActivity(
+        val rawTranscript: String,
+        val activityPhrase: String,
+        val startEpochMs: Long,
+        val zoneId: String,
+        val localeTag: String,
+        val confidenceNote: String
+    ) : ParseResult()
+
+    data class EndActivity(
+        val rawTranscript: String,
+        val activityPhrase: String?, // null means end the current active activity
+        val endEpochMs: Long,
+        val zoneId: String,
+        val localeTag: String,
+        val confidenceNote: String
+    ) : ParseResult()
+
     data class Success(val parsed: ParsedActivityInput) : ParseResult()
     data class Failure(val reason: String, val rawTranscript: String) : ParseResult()
 }
 
 /**
- * Parses natural voice utterances containing an activity name and a start/end time range
- * (or duration) in the user's current ZoneId and Locale.
- *
- * Supported examples:
- * - "Feeding baby from 9:00 AM to 9:30 AM"
- * - "Baby eating 2pm to 2:45pm"
- * - "Cuddling baby to sleep from 14:00 to 14:35"
- * - "From 10:15 to 11:00 deep work coding"
- * - "Morning walk for 35 minutes"
+ * Parses natural voice utterances in the user's current ZoneId and Locale:
+ * 1. Separate START commands (default flow):
+ *    - "Feeding baby" / "Start feeding baby" / "Started feeding baby at 2:15 PM"
+ * 2. Separate END commands:
+ *    - "Done" / "Stop" / "End" / "Finished feeding baby" / "End feeding baby at 2:45 PM"
+ * 3. Retrospective full ranges / durations (still supported):
+ *    - "Feeding baby from 9:00 AM to 9:30 AM"
+ *    - "Morning walk for 35 minutes"
  */
 class VoiceInputParser(
     private val logger: TelemetryLogger = NoOpLogger
@@ -44,6 +61,18 @@ class VoiceInputParser(
         pattern = """(?i)(?:for\s+)?(?:(\d+)\s*(?:hours?|hrs?|h)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m))"""
     )
 
+    private val singleTimeRegex = Regex(
+        pattern = """(?i)(?:at\s+|since\s+)?(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)|(?i)(?:at\s+|since\s+)(\d{1,2}):(\d{2})"""
+    )
+
+    private val endIntentRegex = Regex(
+        pattern = """(?i)^(end|ended|ending|stop|stopped|stopping|finish|finished|finishing|done|complete|completed)(?:\s+(?:with|the))?(?:\s+(.*))?$"""
+    )
+
+    private val startPrefixRegex = Regex(
+        pattern = """(?i)^(start|started|starting|begin|began|beginning|i'm|i\s+am|going\s+to|about\s+to)\s+"""
+    )
+
     fun parse(
         transcript: String,
         now: ZonedDateTime = ZonedDateTime.now(),
@@ -53,78 +82,20 @@ class VoiceInputParser(
         val cleaned = transcript.trim().replace(Regex("\\s+"), " ")
         if (cleaned.isBlank()) {
             logger.warn("VoiceParser", "Empty transcript received")
-            return ParseResult.Failure("No speech detected. Try saying: \"Feeding baby from 9:00 AM to 9:30 AM\"", transcript)
+            return ParseResult.Failure("No speech detected. Say \"Start feeding baby\" or \"Done\".", transcript)
         }
 
         val localizedNow = now.withZoneSameInstant(zoneId)
+        val nowMs = localizedNow.toInstant().toEpochMilli()
+        val localeTag = locale.toLanguageTag()
 
-        // 1. Try explicit start -> end time range
+        // 1. Explicit start -> end range (retrospective logging)
         val rangeMatch = timeRangeRegex.find(cleaned)
         if (rangeMatch != null) {
-            return runCatching {
-                val startHourRaw = rangeMatch.groupValues[1].toInt()
-                val startMin = rangeMatch.groupValues[2].toIntOrNull() ?: 0
-                val startMeridiem = normalizeMeridiem(rangeMatch.groupValues[3])
-
-                val endHourRaw = rangeMatch.groupValues[4].toInt()
-                val endMin = rangeMatch.groupValues[5].toIntOrNull() ?: 0
-                val endMeridiem = normalizeMeridiem(rangeMatch.groupValues[6])
-
-                // Infer missing meridiem from the other side if one is specified
-                val resolvedEndMeridiem = endMeridiem ?: startMeridiem
-                val resolvedStartMeridiem = startMeridiem ?: if (endMeridiem != null && startHourRaw <= endHourRaw && endHourRaw <= 12) {
-                    endMeridiem
-                } else if (endMeridiem == "PM" && startHourRaw in 1..11 && startHourRaw > endHourRaw) {
-                    "AM"
-                } else {
-                    null
-                }
-
-                val startTime = toLocalTime(startHourRaw, startMin, resolvedStartMeridiem)
-                val endTime = toLocalTime(endHourRaw, endMin, resolvedEndMeridiem)
-
-                val baseDate = localizedNow.toLocalDate()
-                var startZdt = ZonedDateTime.of(baseDate, startTime, zoneId)
-                var endZdt = ZonedDateTime.of(baseDate, endTime, zoneId)
-
-                // Handle overnight rollover (e.g., 11:30 PM to 12:15 AM)
-                if (!endZdt.isAfter(startZdt)) {
-                    endZdt = endZdt.plusDays(1)
-                    logger.info(
-                        "VoiceParser",
-                        "Adjusted end time to next day for overnight span",
-                        mapOf("raw" to cleaned, "start" to startZdt.toString(), "end" to endZdt.toString())
-                    )
-                }
-
-                val activityPhrase = extractActivityPhrase(cleaned, rangeMatch.range)
-                if (activityPhrase.isBlank()) {
-                    logger.warn("VoiceParser", "Missing activity phrase in time range", mapOf("raw" to cleaned))
-                    return ParseResult.Failure("Found the time range, but couldn't detect the activity name.", cleaned)
-                }
-
-                val parsed = ParsedActivityInput(
-                    rawTranscript = cleaned,
-                    activityPhrase = activityPhrase,
-                    startEpochMs = startZdt.toInstant().toEpochMilli(),
-                    endEpochMs = endZdt.toInstant().toEpochMilli(),
-                    zoneId = zoneId.id,
-                    localeTag = locale.toLanguageTag(),
-                    confidenceNote = "Parsed explicit time range (${zoneId.id})"
-                )
-                logger.trace(
-                    "VoiceParser",
-                    "Parsed time range successfully",
-                    mapOf("activity" to activityPhrase, "minutes" to ((parsed.endEpochMs - parsed.startEpochMs) / 60_000))
-                )
-                ParseResult.Success(parsed)
-            }.getOrElse { ex ->
-                logger.error("VoiceParser", "Failed to parse time range", ex, mapOf("raw" to cleaned))
-                ParseResult.Failure("Could not interpret time values in \"$cleaned\".", cleaned)
-            }
+            return parseRangeMatch(cleaned, rangeMatch, localizedNow, zoneId, localeTag)
         }
 
-        // 2. Fallback: duration-based phrase (e.g., "Feeding baby for 30 minutes")
+        // 2. Duration-based retrospective utterance (e.g., "Morning walk for 35 minutes")
         val durMatch = durationRegex.find(cleaned)
         if (durMatch != null) {
             val hours = durMatch.groupValues[1].toLongOrNull() ?: 0L
@@ -133,32 +104,150 @@ class VoiceInputParser(
             if (totalMins > 0) {
                 val activityPhrase = extractActivityPhrase(cleaned, durMatch.range)
                 if (activityPhrase.isNotBlank()) {
-                    val endZdt = localizedNow
-                    val startZdt = localizedNow.minusMinutes(totalMins)
-                    val parsed = ParsedActivityInput(
-                        rawTranscript = cleaned,
-                        activityPhrase = activityPhrase,
-                        startEpochMs = startZdt.toInstant().toEpochMilli(),
-                        endEpochMs = endZdt.toInstant().toEpochMilli(),
-                        zoneId = zoneId.id,
-                        localeTag = locale.toLanguageTag(),
-                        confidenceNote = "Parsed duration ($totalMins min ending now)"
+                    val startMs = localizedNow.minusMinutes(totalMins).toInstant().toEpochMilli()
+                    return ParseResult.Success(
+                        ParsedActivityInput(
+                            rawTranscript = cleaned,
+                            activityPhrase = activityPhrase,
+                            startEpochMs = startMs,
+                            endEpochMs = nowMs,
+                            zoneId = zoneId.id,
+                            localeTag = localeTag,
+                            confidenceNote = "Parsed duration ($totalMins min ending now)"
+                        )
                     )
-                    logger.trace(
-                        "VoiceParser",
-                        "Parsed duration utterance",
-                        mapOf("activity" to activityPhrase, "minutes" to totalMins)
-                    )
-                    return ParseResult.Success(parsed)
                 }
             }
         }
 
-        logger.warn("VoiceParser", "Unparseable utterance logged for future iteration", mapOf("raw" to cleaned))
-        return ParseResult.Failure(
-            "Include start & end time (e.g. \"Feeding baby 9:00 AM to 9:30 AM\") or duration (\"Feeding baby for 30 minutes\").",
-            cleaned
+        // 3. Separate END command (e.g., "Done", "End feeding baby", "Finished at 2:45 PM")
+        val endMatch = endIntentRegex.find(cleaned)
+        if (endMatch != null) {
+            val remainder = endMatch.groupValues[2].trim()
+            val (explicitTimeMs, cleanedPhrase) = extractOptionalSingleTime(remainder, localizedNow, zoneId)
+            val endMs = explicitTimeMs ?: nowMs
+            val phraseOrNull = cleanedPhrase.ifBlank { null }
+            val note = if (explicitTimeMs != null) "End time parsed (${zoneId.id})" else "Ending now (${zoneId.id})"
+            logger.trace("VoiceParser", "Parsed END command", mapOf("activity" to (phraseOrNull ?: "active"), "explicitTime" to (explicitTimeMs != null)))
+            return ParseResult.EndActivity(
+                rawTranscript = cleaned,
+                activityPhrase = phraseOrNull,
+                endEpochMs = endMs,
+                zoneId = zoneId.id,
+                localeTag = localeTag,
+                confidenceNote = note
+            )
+        }
+
+        // 4. Separate START command (default for any spoken activity name, with optional "at 2:15 PM")
+        val withoutStartPrefix = cleaned.replace(startPrefixRegex, "").trim()
+        val (explicitStartMs, activityPhrase) = extractOptionalSingleTime(withoutStartPrefix, localizedNow, zoneId)
+        val finalPhrase = activityPhrase
+            .replace(Regex("""(?i)^(i\s+was\s+|i\s+did\s+|log\s+|record\s+)"""), "")
+            .trim(' ', ',', '.', '-', ':')
+
+        if (finalPhrase.isBlank()) {
+            logger.warn("VoiceParser", "Could not detect activity phrase for START", mapOf("raw" to cleaned))
+            return ParseResult.Failure("Couldn't detect the activity name. Try \"Start feeding baby\".", cleaned)
+        }
+
+        val startMs = explicitStartMs ?: nowMs
+        val note = if (explicitStartMs != null) "Start time parsed (${zoneId.id})" else "Starting now (${zoneId.id})"
+        logger.trace("VoiceParser", "Parsed START command", mapOf("activity" to finalPhrase, "explicitTime" to (explicitStartMs != null)))
+        return ParseResult.StartActivity(
+            rawTranscript = cleaned,
+            activityPhrase = finalPhrase,
+            startEpochMs = startMs,
+            zoneId = zoneId.id,
+            localeTag = localeTag,
+            confidenceNote = note
         )
+    }
+
+    private fun parseRangeMatch(
+        cleaned: String,
+        rangeMatch: MatchResult,
+        localizedNow: ZonedDateTime,
+        zoneId: ZoneId,
+        localeTag: String
+    ): ParseResult {
+        return runCatching {
+            val startHourRaw = rangeMatch.groupValues[1].toInt()
+            val startMin = rangeMatch.groupValues[2].toIntOrNull() ?: 0
+            val startMeridiem = normalizeMeridiem(rangeMatch.groupValues[3])
+
+            val endHourRaw = rangeMatch.groupValues[4].toInt()
+            val endMin = rangeMatch.groupValues[5].toIntOrNull() ?: 0
+            val endMeridiem = normalizeMeridiem(rangeMatch.groupValues[6])
+
+            val resolvedEndMeridiem = endMeridiem ?: startMeridiem
+            val resolvedStartMeridiem = startMeridiem ?: if (endMeridiem != null && startHourRaw <= endHourRaw && endHourRaw <= 12) {
+                endMeridiem
+            } else if (endMeridiem == "PM" && startHourRaw in 1..11 && startHourRaw > endHourRaw) {
+                "AM"
+            } else {
+                null
+            }
+
+            val startTime = toLocalTime(startHourRaw, startMin, resolvedStartMeridiem)
+            val endTime = toLocalTime(endHourRaw, endMin, resolvedEndMeridiem)
+
+            val baseDate = localizedNow.toLocalDate()
+            var startZdt = ZonedDateTime.of(baseDate, startTime, zoneId)
+            var endZdt = ZonedDateTime.of(baseDate, endTime, zoneId)
+
+            if (!endZdt.isAfter(startZdt)) {
+                endZdt = endZdt.plusDays(1)
+                logger.info("VoiceParser", "Adjusted end time to next day for overnight span", mapOf("raw" to cleaned))
+            }
+
+            val activityPhrase = extractActivityPhrase(cleaned, rangeMatch.range)
+            if (activityPhrase.isBlank()) {
+                logger.warn("VoiceParser", "Missing activity phrase in time range", mapOf("raw" to cleaned))
+                return ParseResult.Failure("Found the time range, but couldn't detect the activity name.", cleaned)
+            }
+
+            ParseResult.Success(
+                ParsedActivityInput(
+                    rawTranscript = cleaned,
+                    activityPhrase = activityPhrase,
+                    startEpochMs = startZdt.toInstant().toEpochMilli(),
+                    endEpochMs = endZdt.toInstant().toEpochMilli(),
+                    zoneId = zoneId.id,
+                    localeTag = localeTag,
+                    confidenceNote = "Parsed explicit time range (${zoneId.id})"
+                )
+            )
+        }.getOrElse { ex ->
+            logger.error("VoiceParser", "Failed to parse time range", ex, mapOf("raw" to cleaned))
+            ParseResult.Failure("Could not interpret time values in \"$cleaned\".", cleaned)
+        }
+    }
+
+    private fun extractOptionalSingleTime(
+        text: String,
+        localizedNow: ZonedDateTime,
+        zoneId: ZoneId
+    ): Pair<Long?, String> {
+        val match = singleTimeRegex.find(text) ?: return null to text
+        val parsedTimeMs = runCatching {
+            val localTime = if (match.groupValues[1].isNotBlank()) {
+                val h = match.groupValues[1].toInt()
+                val m = match.groupValues[2].toIntOrNull() ?: 0
+                val meridiem = normalizeMeridiem(match.groupValues[3])
+                toLocalTime(h, m, meridiem)
+            } else {
+                val h = match.groupValues[4].toInt()
+                val m = match.groupValues[5].toInt()
+                toLocalTime(h, m, null)
+            }
+            ZonedDateTime.of(localizedNow.toLocalDate(), localTime, zoneId).toInstant().toEpochMilli()
+        }.onFailure { ex ->
+            logger.warn("VoiceParser", "Ignored invalid single time token", mapOf("raw" to text, "error" to ex.message))
+        }.getOrNull()
+
+        val stripped = extractActivityPhrase(text, match.range)
+        return parsedTimeMs to stripped
     }
 
     private fun normalizeMeridiem(raw: String): String? {
@@ -195,7 +284,7 @@ class VoiceInputParser(
         val combined = listOf(before, after).filter { it.isNotBlank() }.joinToString(" ")
         return combined
             .replace(Regex("""(?i)^(i\s+was\s+|i\s+did\s+|spent\s+time\s+|tracked\s+|log\s+|record\s+)"""), "")
-            .replace(Regex("""(?i)\s+(at|from|between|for)$"""), "")
+            .replace(Regex("""(?i)\s+(at|from|between|for|since)$"""), "")
             .trim(' ', ',', '.', '-', ':')
     }
 }
