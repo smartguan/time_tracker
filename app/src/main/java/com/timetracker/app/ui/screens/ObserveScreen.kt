@@ -1,0 +1,547 @@
+package com.timetracker.app.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.timetracker.app.domain.BarBucket
+import com.timetracker.app.domain.CategorySlice
+import com.timetracker.app.domain.TimeWindowAnalytics
+import com.timetracker.app.domain.TimeWindowPreset
+import com.timetracker.app.domain.TimelineBlock
+import com.timetracker.app.domain.TreeBranchSummary
+import com.timetracker.app.ui.ObserveUiState
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+@Composable
+fun ObserveScreen(
+    state: ObserveUiState,
+    onSelectPreset: (TimeWindowPreset) -> Unit,
+    onShiftAnchor: (Long) -> Unit,
+    onSetCustomRange: (LocalDate, LocalDate) -> Unit
+) {
+    val expandedBranches = remember { mutableStateMapOf<Long, Boolean>() }
+    val analytics = state.analytics
+
+    val windowTitle = when (state.preset) {
+        TimeWindowPreset.DAILY -> state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
+        TimeWindowPreset.WEEKLY -> "Week of ${state.anchorDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
+        TimeWindowPreset.MONTHLY -> state.anchorDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+        TimeWindowPreset.YEARLY -> state.anchorDate.year.toString()
+        TimeWindowPreset.CUSTOM -> "${state.customStart} → ${state.customEnd}"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Time Window Selector
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TimeWindowPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = state.preset == preset,
+                        onClick = {
+                            if (preset == TimeWindowPreset.CUSTOM) {
+                                onSetCustomRange(LocalDate.now().minusDays(6), LocalDate.now())
+                            } else {
+                                onSelectPreset(preset)
+                            }
+                        },
+                        label = { Text(preset.label) }
+                    )
+                }
+            }
+        }
+
+        // Date Navigation Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (state.preset != TimeWindowPreset.CUSTOM) {
+                    IconButton(onClick = { onShiftAnchor(-1) }) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous period")
+                    }
+                } else {
+                    Spacer(Modifier.width(48.dp))
+                }
+                Text(
+                    text = windowTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (state.preset != TimeWindowPreset.CUSTOM) {
+                    IconButton(onClick = { onShiftAnchor(1) }) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Next period")
+                    }
+                } else {
+                    Spacer(Modifier.width(48.dp))
+                }
+            }
+        }
+
+        // High-Level Summary KPI Cards
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                KpiCard(
+                    label = "Total Time",
+                    value = TimeWindowAnalytics.formatDuration(analytics.totalMinutes),
+                    modifier = Modifier.weight(1f)
+                )
+                KpiCard(
+                    label = "Sessions",
+                    value = analytics.sessionCount.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+                KpiCard(
+                    label = "Top Branch",
+                    value = analytics.topCategoryName,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (analytics.sessionCount == 0) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(
+                        text = "No recorded activities in this time window. Record activities by voice or switch to another date range.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        } else {
+            // Animated Donut / Pie Chart
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Category Distribution",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        AnimatedDonutChart(
+                            slices = analytics.categorySlices,
+                            totalLabel = TimeWindowAnalytics.formatDuration(analytics.totalMinutes)
+                        )
+                    }
+                }
+            }
+
+            // 24-Hour Timeline Strip (Daily mode)
+            if (state.preset == TimeWindowPreset.DAILY && analytics.timelineBlocks.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "24-Hour Day Timeline",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            DayTimelineStrip(blocks = analytics.timelineBlocks)
+                        }
+                    }
+                }
+            }
+
+            // Bar Chart
+            if (analytics.barBuckets.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Time Spent Breakdown",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            AnimatedBarChart(buckets = analytics.barBuckets)
+                        }
+                    }
+                }
+            }
+
+            // Hierarchical Activity Tree
+            item {
+                Text(
+                    text = "Dynamic Activity Tree",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            items(analytics.treeBranches, key = { it.rootNodeId }) { branch ->
+                val isExpanded = expandedBranches[branch.rootNodeId] ?: true
+                ActivityTreeBranchCard(
+                    branch = branch,
+                    isExpanded = isExpanded,
+                    onToggle = { expandedBranches[branch.rootNodeId] = !isExpanded }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String) {
+    var played by remember { mutableStateOf(false) }
+    LaunchedEffect(slices) { played = true }
+    val sweepProgress by animateFloatAsState(
+        targetValue = if (played) 1f else 0f,
+        animationSpec = tween(durationMillis = 700),
+        label = "donutSweep"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(140.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                var startAngle = -90f
+                val strokeWidth = 26.dp.toPx()
+                slices.forEach { slice ->
+                    val sweep = slice.percentage * 360f * sweepProgress
+                    drawArc(
+                        color = Color(slice.colorHex),
+                        startAngle = startAngle,
+                        sweepAngle = sweep.coerceAtLeast(1f),
+                        useCenter = false,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                    )
+                    startAngle += sweep
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(totalLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            slices.forEach { slice ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(Color(slice.colorHex), CircleShape)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = slice.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${(slice.percentage * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayTimelineStrip(blocks: List<TimelineBlock>) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+        ) {
+            drawRoundRect(
+                color = trackColor,
+                size = size,
+                cornerRadius = CornerRadius(10.dp.toPx())
+            )
+            blocks.forEach { block ->
+                val left = (block.startHourFraction / 24f) * size.width
+                val right = (block.endHourFraction / 24f) * size.width
+                drawRoundRect(
+                    color = Color(block.colorHex),
+                    topLeft = Offset(left, 2.dp.toPx()),
+                    size = Size((right - left).coerceAtLeast(4.dp.toPx()), size.height - 4.dp.toPx()),
+                    cornerRadius = CornerRadius(6.dp.toPx())
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("12a", "6a", "12p", "6p", "12a").forEach { tick ->
+                Text(tick, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedBarChart(buckets: List<BarBucket>) {
+    val maxMins = (buckets.maxOfOrNull { it.totalMinutes } ?: 1L).coerceAtLeast(1L)
+    val barColor = MaterialTheme.colorScheme.primary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(145.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        buckets.forEach { bucket ->
+            val fraction by animateFloatAsState(
+                targetValue = (bucket.totalMinutes.toFloat() / maxMins.toFloat()).coerceIn(0f, 1f),
+                animationSpec = tween(550),
+                label = "barHeight"
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                if (bucket.totalMinutes > 0) {
+                    Text(
+                        text = TimeWindowAnalytics.formatDuration(bucket.totalMinutes),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .width(22.dp)
+                        .height((90f * fraction).dp.coerceAtLeast(4.dp))
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                        .background(if (bucket.totalMinutes > 0) barColor else barColor.copy(alpha = 0.15f))
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = bucket.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityTreeBranchCard(
+    branch: TreeBranchSummary,
+    isExpanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .background(Color(branch.colorHex), CircleShape)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = branch.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${branch.leaves.size} sub-activity node(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "${TimeWindowAnalytics.formatDuration(branch.totalMinutes)} (${(branch.percentage * 100).toInt()}%)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null
+                )
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, start = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    branch.leaves.forEach { leaf ->
+                        val leafFraction = if (branch.totalMinutes > 0) {
+                            leaf.totalMinutes.toFloat() / branch.totalMinutes.toFloat()
+                        } else 0f
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "└─ ${leaf.canonicalName}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${TimeWindowAnalytics.formatDuration(leaf.totalMinutes)} (${leaf.sessionCount}x)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (leaf.aliases.size > 1) {
+                                Text(
+                                    text = "Merged phrases: ${leaf.aliases.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.padding(start = 18.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { leafFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = Color(branch.colorHex)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
