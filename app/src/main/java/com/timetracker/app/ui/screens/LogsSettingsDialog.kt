@@ -87,7 +87,7 @@ fun LogsSettingsDialog(
                     text = if (aiEngineMode == AiEngineMode.ON_DEVICE_NANO) {
                         "Uses Samsung S26 on-device Gemini Nano (no API key, free, offline)."
                     } else {
-                        "Uses Cloud gemini-2.5-flash-lite (free tier on AI Studio, best multilingual accuracy)."
+                        "Uses Cloud gemini-3.5-flash-lite (free tier on AI Studio, best multilingual accuracy)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

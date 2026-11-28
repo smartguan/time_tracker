@@ -1,7 +1,7 @@
 # Iteration 01 — Android MVP Specification
 
 **Target Device:** Samsung Galaxy S26 (Android 15/16, `minSdk = 26`, `targetSdk = 35`)  
-**Current APK:** `time-tracker-v1.0.4-mvp.apk`
+**Current APK:** `time-tracker-v1.0.5-mvp.apk`
 
 ## Core MVP Requirements
 1. **Local-First Storage (Room SQLite):**
@@ -9,7 +9,7 @@
 2. **Record (On-the-Spot Voice Start & End + On-Device Gemini Nano):**
    - Users record **start** and **end** times separately on the spot (when each event occurs), plus optional retrospective ranges.
    - Live ticking **In Progress** session cards with one-tap **End** button.
-   - **Zero-API-Key On-Device AI (`LlmSemanticEngine` via ML Kit GenAI Prompt API / Gemini Nano on Android AICore):** Runs natively on Samsung S26 with zero API key, zero sign-in, and zero cloud cost; optionally falls back to `gemini-2.5-flash-lite` if a cloud API key is configured in Settings. Handles multilingual/mixed-language input (e.g., `"play in 波波池 with my son"` ↔ `"ball pit with my boy"` ↔ `"玩完波波池了"`), active session END matching, node merging, and dynamic branch creation.
+   - **Zero-API-Key On-Device AI (`LlmSemanticEngine` via ML Kit GenAI Prompt API / Gemini Nano on Android AICore):** Runs natively on Samsung S26 with zero API key, zero sign-in, and zero cloud cost; user can also switch to **Cloud `gemini-3.5-flash-lite`** in Settings with a one-tap free key setup. Handles multilingual/mixed-language input (e.g., `"play in 波波池 with my son"` ↔ `"ball pit with my boy"` ↔ `"玩完波波池了"`), active session END matching, node merging, and dynamic branch creation.
 3. **Observe (Metrics, Telemetry & Visuals):**
    - **Daily / Weekly / Monthly / Yearly / Custom** time-window queries (Custom includes Material 3 `DatePickerDialog` From/To pickers + quick range chips).
    - High-level KPI cards, animated Donut chart, 24-hour Day Timeline strip, Bar chart, and expandable Activity Tree.

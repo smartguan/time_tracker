@@ -54,7 +54,7 @@ data class CategorizationOutcome(
 
 enum class AiEngineMode(val label: String) {
     ON_DEVICE_NANO("On-Device Gemini Nano"),
-    CLOUD_FLASH_LITE("Cloud Gemini 2.5 Flash-Lite")
+    CLOUD_FLASH_LITE("Cloud Gemini 3.5 Flash-Lite")
 }
 
 interface LlmTransport {
@@ -100,14 +100,14 @@ class OnDeviceGeminiNanoTransport(
 }
 
 /**
- * Cloud transport using the cheapest Gemini API model (gemini-2.5-flash-lite).
+ * Cloud transport using the cheapest active Gemini API model (gemini-3.5-flash-lite).
  */
 class GeminiHttpTransport : LlmTransport {
     override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             throw IllegalStateException("Cloud mode selected, but no Gemini API key is set. Tap Settings → Get Free API Key.")
         }
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$apiKey")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json")
@@ -149,7 +149,7 @@ class GeminiHttpTransport : LlmTransport {
 /**
  * Dual-mode transport respecting user preference:
  * - ON_DEVICE_NANO (default): runs On-Device Gemini Nano (zero API key); falls back to Cloud only if Nano fails and an API key is saved.
- * - CLOUD_FLASH_LITE: runs Cloud gemini-2.5-flash-lite directly.
+ * - CLOUD_FLASH_LITE: runs Cloud gemini-3.5-flash-lite directly.
  */
 class HybridLlmTransport(
     private val logger: TelemetryLogger = NoOpLogger,
@@ -170,7 +170,7 @@ class HybridLlmTransport(
         logger.warn("LlmTransport", "On-device Gemini Nano unavailable/failed", mapOf("error" to (nanoErr?.message ?: "unknown")))
 
         if (apiKey.isNotBlank()) {
-            logger.info("LlmTransport", "Falling back to cloud gemini-2.5-flash-lite")
+            logger.info("LlmTransport", "Falling back to cloud gemini-3.5-flash-lite")
             return cloud.generateJson(AiEngineMode.CLOUD_FLASH_LITE, apiKey, prompt)
         }
 
