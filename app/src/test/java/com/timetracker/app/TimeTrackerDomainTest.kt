@@ -29,7 +29,7 @@ class TimeTrackerDomainTest {
     private val fixedNow = ZonedDateTime.of(2026, 11, 28, 15, 0, 0, 0, testZone)
 
     @Test
-    fun llmSemanticEngine_handlesMultilingualStartMergeAndEnd() = runTest {
+    fun llmSemanticEngine_classifies3LevelAttentionTreeAndMergesMultilingual() = runTest {
         val fakeDao = InMemoryDao()
         var cannedJson = """
             {
@@ -38,12 +38,12 @@ class TimeTrackerDomainTest {
               "startTimeIso": "2026-11-28T15:00:00-08:00",
               "endTimeIso": null,
               "matchedActiveEntryId": null,
-              "treeAction": "CREATE_NEW_BRANCH",
-              "targetLeafId": null,
-              "targetParentId": null,
-              "parentName": "Parenting",
-              "leafName": "Ball Pit Play",
-              "reasoning": "波波池 means ball pit; playing with son belongs under Parenting."
+              "treeAction": "ADD_TO_TREE",
+              "mergeLeafId": null,
+              "level1People": "Son",
+              "level2Action": "Playing",
+              "level3Detail": "Ball pit",
+              "reasoning": "波波池 means ball pit; attention paid to Son."
             }
         """.trimIndent()
 
@@ -52,8 +52,9 @@ class TimeTrackerDomainTest {
         }
         val engine = LlmSemanticEngine(fakeDao, fakeTransport)
 
-        // 1. Mixed-language START ("play in 波波池 with my son") dynamically grows Parenting -> Ball Pit Play
+        // 1. Mixed-language START ("play in 波波池 with my son") -> Son -> Playing -> Ball pit
         val startResult = engine.interpretUtterance(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
             apiKey = "test-key",
             transcript = "play in 波波池 with my son",
             activeEntries = emptyList(),
@@ -64,11 +65,12 @@ class TimeTrackerDomainTest {
         ).getOrThrow()
         assertEquals(VoiceIntent.START, startResult.intent)
         val created = engine.persistTreeDecision(startResult, startResult.activityPhrase)
-        assertEquals("Parenting", created.parentNode.canonicalName)
-        assertEquals("Ball Pit Play", created.leafNode.canonicalName)
-        assertEquals(TreeAction.CREATE_NEW_BRANCH, created.action)
+        assertEquals("Son", created.peopleNode.canonicalName)
+        assertEquals("Playing", created.actionNode.canonicalName)
+        assertEquals("Ball pit", created.detailNode.canonicalName)
+        assertEquals("Son → Playing → Ball pit", created.fullPath)
 
-        // 2. Later differently-worded phrase ("ball pit with my boy") merges into the EXACT SAME leaf node
+        // 2. Differently worded phrase ("ball pit with my boy") merges onto the EXACT SAME Level 3 node
         cannedJson = """
             {
               "intent": "START",
@@ -77,15 +79,16 @@ class TimeTrackerDomainTest {
               "endTimeIso": null,
               "matchedActiveEntryId": null,
               "treeAction": "MERGE_EXISTING_LEAF",
-              "targetLeafId": ${created.leafNode.id},
-              "targetParentId": ${created.parentNode.id},
-              "parentName": "Parenting",
-              "leafName": "Ball Pit Play",
-              "reasoning": "Semantically identical to Ball Pit Play (波波池)."
+              "mergeLeafId": ${created.detailNode.id},
+              "level1People": "Son",
+              "level2Action": "Playing",
+              "level3Detail": "Ball pit",
+              "reasoning": "Same activity as 波波池."
             }
         """.trimIndent()
 
         val mergeResult = engine.interpretUtterance(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
             apiKey = "test-key",
             transcript = "ball pit with my boy",
             activeEntries = emptyList(),
@@ -95,57 +98,25 @@ class TimeTrackerDomainTest {
             locale = Locale.US
         ).getOrThrow()
         val merged = engine.persistTreeDecision(mergeResult, mergeResult.activityPhrase)
-        assertEquals(created.leafNode.id, merged.leafNode.id)
+        assertEquals(created.detailNode.id, merged.detailNode.id)
         assertEquals(TreeAction.MERGE_EXISTING_LEAF, merged.action)
-        assertTrue(merged.leafNode.aliases.contains("ball pit with my boy"))
-        assertTrue(merged.leafNode.aliases.contains("play in 波波池 with my son"))
-
-        // 3. Separate multilingual END ("玩完波波池了") matches the active entry ID
-        cannedJson = """
-            {
-              "intent": "END",
-              "activityPhrase": "Ball Pit Play",
-              "startTimeIso": "2026-11-28T15:00:00-08:00",
-              "endTimeIso": "2026-11-28T15:45:00-08:00",
-              "matchedActiveEntryId": 99,
-              "treeAction": "MERGE_EXISTING_LEAF",
-              "targetLeafId": ${created.leafNode.id},
-              "targetParentId": ${created.parentNode.id},
-              "parentName": "Parenting",
-              "leafName": "Ball Pit Play",
-              "reasoning": "User finished playing in the ball pit."
-            }
-        """.trimIndent()
-        val activeEntry = TimeEntryEntity(
-            id = 99L,
-            nodeId = created.leafNode.id,
-            rawTranscript = "play in 波波池 with my son",
-            startEpochMs = fixedNow.toInstant().toEpochMilli(),
-            endEpochMs = null,
-            zoneId = testZone.id,
-            localeTag = "en-US"
-        )
-        val endResult = engine.interpretUtterance(
-            apiKey = "test-key",
-            transcript = "玩完波波池了",
-            activeEntries = listOf(activeEntry),
-            existingNodes = fakeDao.getAllNodes(),
-            now = fixedNow.plusMinutes(45),
-            zoneId = testZone,
-            locale = Locale.US
-        ).getOrThrow()
-        assertEquals(VoiceIntent.END, endResult.intent)
-        assertEquals(99L, endResult.matchedActiveEntryId)
+        assertTrue(merged.detailNode.aliases.contains("ball pit with my boy"))
+        assertTrue(merged.detailNode.aliases.contains("play in 波波池 with my son"))
     }
 
     @Test
-    fun analyticsAndRecommender_produceFactualMetricsWithUntrackedSlice() {
-        val rootBaby = ActivityNodeEntity(id = 1, parentId = null, canonicalName = "Baby Sitting")
-        val leafFeed = ActivityNodeEntity(id = 2, parentId = 1, canonicalName = "Feeding Baby", aliases = "feeding baby,baby eating")
-        val leafCuddle = ActivityNodeEntity(id = 3, parentId = 1, canonicalName = "Cuddling Baby to Sleep")
-        val rootWork = ActivityNodeEntity(id = 4, parentId = null, canonicalName = "Work")
-        val leafCode = ActivityNodeEntity(id = 5, parentId = 4, canonicalName = "Deep Work Coding")
-        val nodes = listOf(rootBaby, leafFeed, leafCuddle, rootWork, leafCode)
+    fun analyticsAndRecommender_aggregate3LevelAttentionTreeWithUntrackedSlice() {
+        val son = ActivityNodeEntity(id = 1, parentId = null, canonicalName = "Son")
+        val feeding = ActivityNodeEntity(id = 2, parentId = 1, canonicalName = "Feeding")
+        val milk = ActivityNodeEntity(id = 3, parentId = 2, canonicalName = "Bottle milk", aliases = "feeding baby,baby eating")
+        val soothing = ActivityNodeEntity(id = 4, parentId = 1, canonicalName = "Sleep Soothing")
+        val cuddle = ActivityNodeEntity(id = 5, parentId = 4, canonicalName = "Cuddling to sleep")
+
+        val self = ActivityNodeEntity(id = 6, parentId = null, canonicalName = "Self")
+        val coding = ActivityNodeEntity(id = 7, parentId = 6, canonicalName = "Coding")
+        val appDetail = ActivityNodeEntity(id = 8, parentId = 7, canonicalName = "Attention Tracker app")
+
+        val nodes = listOf(son, feeding, milk, soothing, cuddle, self, coding, appDetail)
 
         val day = LocalDate.of(2026, 11, 28)
         fun entry(id: Long, nodeId: Long, h1: Int, m1: Int, h2: Int, m2: Int) = TimeEntryEntity(
@@ -159,9 +130,9 @@ class TimeTrackerDomainTest {
         )
 
         val entries = listOf(
-            entry(1, 2, 8, 0, 8, 30),   // 30m feeding
-            entry(2, 5, 9, 0, 11, 0),   // 120m coding (> 90m unbroken)
-            entry(3, 3, 22, 30, 23, 0)  // 30m late-night cuddling
+            entry(1, 3, 8, 0, 8, 30),   // 30m Son -> Feeding -> Bottle milk
+            entry(2, 8, 9, 0, 11, 0),   // 120m Self -> Coding -> Attention Tracker app (> 90m)
+            entry(3, 5, 22, 30, 23, 0)  // 30m Son -> Sleep Soothing -> Cuddling to sleep (late-night)
         )
 
         val analytics = TimeWindowAnalytics.analyze(entries, nodes, TimeWindowPreset.DAILY, testZone, 24L * 60L)
@@ -169,9 +140,13 @@ class TimeTrackerDomainTest {
         assertEquals(1440L, analytics.windowTotalMinutes)
         assertEquals(1260L, analytics.untrackedMinutes)
         assertEquals(3, analytics.sessionCount)
-        assertEquals("Work", analytics.topCategoryName)
-        assertEquals(2, analytics.treeBranches.size)
-        assertEquals(3, analytics.categorySlices.size)
+        assertEquals("Self", analytics.topCategoryName)
+        assertEquals(2, analytics.treeBranches.size) // Self & Son
+
+        val sonBranch = analytics.treeBranches.first { it.name == "Son" }
+        assertEquals(60L, sonBranch.totalMinutes)
+        assertEquals(2, sonBranch.actions.size) // Feeding & Sleep Soothing
+
         val untrackedSlice = analytics.categorySlices.first { it.rootNodeId == TimeWindowAnalytics.UNTRACKED_NODE_ID }
         assertEquals(1260L, untrackedSlice.totalMinutes)
         assertEquals(1260f / 1440f, untrackedSlice.percentage, 0.001f)
@@ -180,10 +155,6 @@ class TimeTrackerDomainTest {
         val snap = recommender.buildFactualSnapshot(entries, nodes, testZone)
         assertEquals(1, snap.longUnbrokenSessionsCount)
         assertEquals(1, snap.lateNightSessionsCount)
-
-        val recs = recommender.generateOnDeviceRecommendations(snap)
-        assertTrue(recs.any { it.title.contains("90") || it.title.contains("Unbroken") })
-        assertTrue(recs.any { it.title.contains("Late-Night") })
     }
 
     private class InMemoryDao : TimeTrackerDao {

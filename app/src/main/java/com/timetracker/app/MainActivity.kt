@@ -110,7 +110,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Time Tracker") },
+                title = { Text("Attention Tracker") },
                 actions = {
                     IconButton(onClick = { showLogsSettings = true }) {
                         Icon(Icons.Default.BugReport, contentDescription = "Logs and settings")

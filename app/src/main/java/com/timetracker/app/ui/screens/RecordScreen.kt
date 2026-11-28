@@ -108,6 +108,18 @@ fun RecordScreen(
         label = "pulseScale"
     )
 
+    fun formatNodePath(nodeId: Long): String {
+        val parts = mutableListOf<String>()
+        var current = nodeMap[nodeId]
+        var guard = 0
+        while (current != null && guard < 5) {
+            parts.add(0, current.canonicalName)
+            current = current.parentId?.let { nodeMap[it] }
+            guard++
+        }
+        return if (parts.isEmpty()) "Activity" else parts.joinToString(" → ")
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -124,8 +136,6 @@ fun RecordScreen(
                 )
             }
             items(activeEntries, key = { "active_${it.id}" }) { active ->
-                val leaf = nodeMap[active.nodeId]
-                val parent = leaf?.parentId?.let { nodeMap[it] }
                 val startStr = Instant.ofEpochMilli(active.startEpochMs).atZone(zone).format(timeFormatter)
                 val elapsedSec = ((nowMs - active.startEpochMs) / 1000L).coerceAtLeast(0L)
                 val elapsedFormatted = String.format(
@@ -149,7 +159,7 @@ fun RecordScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (parent != null) "${parent.canonicalName} → ${leaf.canonicalName}" else (leaf?.canonicalName ?: "Activity"),
+                                text = formatNodePath(active.nodeId),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -351,7 +361,7 @@ fun RecordScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "${interp.parentName} → ${interp.leafName}",
+                            text = "${interp.level1People} → ${interp.level2Action} → ${interp.level3Detail}",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -413,7 +423,6 @@ fun RecordScreen(
         } else {
             items(recentEntries, key = { it.id }) { entry ->
                 val leaf = nodeMap[entry.nodeId]
-                val parent = leaf?.parentId?.let { nodeMap[it] }
                 val startStr = Instant.ofEpochMilli(entry.startEpochMs).atZone(zone).format(timeFormatter)
                 val endStr = entry.endEpochMs?.let { Instant.ofEpochMilli(it).atZone(zone).format(timeFormatter) } ?: "Now"
 
@@ -436,7 +445,7 @@ fun RecordScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (parent != null) "${parent.canonicalName} → ${leaf.canonicalName}" else (leaf?.canonicalName ?: "Activity"),
+                                text = formatNodePath(entry.nodeId),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )

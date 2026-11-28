@@ -352,10 +352,10 @@ fun ObserveScreen(
                 }
             }
 
-            // Hierarchical Activity Tree
+            // Hierarchical 3-Level Attention Tree
             item {
                 Text(
-                    text = "Dynamic Activity Tree",
+                    text = "Attention Tree (People → Action → Detail)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -567,6 +567,7 @@ private fun ActivityTreeBranchCard(
         shape = RoundedCornerShape(18.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
+            // Level 1: People
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -586,13 +587,13 @@ private fun ActivityTreeBranchCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${branch.leaves.size} sub-activity node(s)",
+                        text = "People • ${branch.actions.size} action(s)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    text = "${TimeWindowAnalytics.formatDuration(branch.totalMinutes)} (${(branch.percentage * 100).toInt()}%)",
+                    text = "${TimeWindowAnalytics.formatDuration(branch.totalMinutes)} (${String.format(Locale.ROOT, "%.1f%%", branch.percentage * 100f)})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -606,12 +607,13 @@ private fun ActivityTreeBranchCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, start = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(top = 10.dp, start = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    branch.leaves.forEach { leaf ->
-                        val leafFraction = if (branch.totalMinutes > 0) {
-                            leaf.totalMinutes.toFloat() / branch.totalMinutes.toFloat()
+                    // Level 2: Action
+                    branch.actions.forEach { action ->
+                        val actionFraction = if (branch.totalMinutes > 0) {
+                            action.totalMinutes.toFloat() / branch.totalMinutes.toFloat()
                         } else 0f
 
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -620,33 +622,60 @@ private fun ActivityTreeBranchCard(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "└─ ${leaf.canonicalName}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
+                                    text = "├─ ${action.actionName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${TimeWindowAnalytics.formatDuration(leaf.totalMinutes)} (${leaf.sessionCount}x)",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = TimeWindowAnalytics.formatDuration(action.totalMinutes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (leaf.aliases.size > 1) {
-                                Text(
-                                    text = "Merged phrases: ${leaf.aliases.joinToString(", ")}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.padding(start = 18.dp)
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
                             LinearProgressIndicator(
-                                progress = { leafFraction },
+                                progress = { actionFraction },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(4.dp)),
                                 color = Color(branch.colorHex)
                             )
+
+                            // Level 3: Short Details
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, start = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                action.details.forEach { detail ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "└─ ${detail.canonicalName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "${TimeWindowAnalytics.formatDuration(detail.totalMinutes)} (${detail.sessionCount}x)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (detail.aliases.size > 1) {
+                                        Text(
+                                            text = "Merged: ${detail.aliases.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.padding(start = 16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

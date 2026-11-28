@@ -1,6 +1,5 @@
 package com.timetracker.app.domain
 
-import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
 import com.timetracker.app.data.local.ActivityNodeEntity
@@ -9,7 +8,6 @@ import com.timetracker.app.data.local.TimeTrackerDao
 import com.timetracker.app.logging.NoOpLogger
 import com.timetracker.app.logging.TelemetryLogger
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,10 +26,15 @@ enum class VoiceIntent {
 
 enum class TreeAction {
     MERGE_EXISTING_LEAF,
-    ADD_LEAF_TO_PARENT,
-    CREATE_NEW_BRANCH
+    ADD_TO_TREE
 }
 
+/**
+ * Structured 3-level Attention Tree interpretation:
+ * - Level 1 (People): Whom the attention is paid for (e.g., "Son", "Baby", "Self", "Work Team", "Wife")
+ * - Level 2 (Action): What action is done (e.g., "Playing", "Feeding", "Coding", "Walking")
+ * - Level 3 (Short Detail): Concise specific detail (e.g., "Ball pit", "Bottle milk", "Android app")
+ */
 data class LlmInterpretation(
     val intent: VoiceIntent,
     val activityPhrase: String,
@@ -39,18 +42,22 @@ data class LlmInterpretation(
     val endEpochMs: Long?,
     val matchedActiveEntryId: Long?,
     val treeAction: TreeAction,
-    val targetLeafId: Long?,
-    val targetParentId: Long?,
-    val parentName: String,
-    val leafName: String,
+    val mergeLeafId: Long?,
+    val level1People: String,
+    val level2Action: String,
+    val level3Detail: String,
     val reasoning: String
 )
 
 data class CategorizationOutcome(
-    val parentNode: ActivityNodeEntity,
-    val leafNode: ActivityNodeEntity,
+    val peopleNode: ActivityNodeEntity,
+    val actionNode: ActivityNodeEntity,
+    val detailNode: ActivityNodeEntity,
     val action: TreeAction
-)
+) {
+    val fullPath: String
+        get() = "${peopleNode.canonicalName} → ${actionNode.canonicalName} → ${detailNode.canonicalName}"
+}
 
 enum class AiEngineMode(val label: String) {
     ON_DEVICE_NANO("On-Device Gemini Nano"),
@@ -61,10 +68,6 @@ interface LlmTransport {
     suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String
 }
 
-/**
- * Primary zero-API-key on-device transport using Gemini Nano via Android AICore (ML Kit GenAI Prompt API).
- * Runs natively on Samsung Galaxy S26 with zero cost, zero sign-in, and full offline privacy.
- */
 class OnDeviceGeminiNanoTransport(
     private val logger: TelemetryLogger = NoOpLogger
 ) : LlmTransport {
@@ -99,9 +102,6 @@ class OnDeviceGeminiNanoTransport(
     }
 }
 
-/**
- * Cloud transport using the cheapest active Gemini API model (gemini-3.5-flash-lite).
- */
 class GeminiHttpTransport : LlmTransport {
     override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
@@ -146,11 +146,6 @@ class GeminiHttpTransport : LlmTransport {
     }
 }
 
-/**
- * Dual-mode transport respecting user preference:
- * - ON_DEVICE_NANO (default): runs On-Device Gemini Nano (zero API key); falls back to Cloud only if Nano fails and an API key is saved.
- * - CLOUD_FLASH_LITE: runs Cloud gemini-3.5-flash-lite directly.
- */
 class HybridLlmTransport(
     private val logger: TelemetryLogger = NoOpLogger,
     private val onDevice: LlmTransport = OnDeviceGeminiNanoTransport(logger),
@@ -193,8 +188,10 @@ internal fun extractJsonObject(raw: String): String {
 }
 
 /**
- * LLM-powered semantic understanding & dynamic activity tree classification engine.
- * Runs on-device via Gemini Nano (no API key needed) on Samsung S26, with optional cloud fallback.
+ * LLM-powered semantic understanding & 3-level Attention Tree classifier:
+ * Level 1: People (whom attention is paid for)
+ * Level 2: Action (what action is done)
+ * Level 3: Short Details (concise specific context, deduplicated across wording/languages)
  */
 class LlmSemanticEngine(
     private val dao: TimeTrackerDao,
@@ -225,15 +222,15 @@ class LlmSemanticEngine(
         val localizedNow = now.withZoneSameInstant(zoneId)
         val nodesById = existingNodes.associateBy { it.id }
 
-        val treeJson = buildTreeJson(existingNodes)
+        val treeJson = build3LevelTreeJson(existingNodes)
         val activeJson = JSONArray().apply {
             activeEntries.forEach { entry ->
-                val leaf = nodesById[entry.nodeId]
-                val parent = leaf?.parentId?.let { nodesById[it] }
+                val detail = nodesById[entry.nodeId]
+                val action = detail?.parentId?.let { nodesById[it] }
+                val people = action?.parentId?.let { nodesById[it] }
                 put(JSONObject().apply {
                     put("entryId", entry.id)
-                    put("parentName", parent?.canonicalName ?: "")
-                    put("leafName", leaf?.canonicalName ?: "")
+                    put("path", listOfNotNull(people?.canonicalName, action?.canonicalName, detail?.canonicalName).joinToString(" -> "))
                     put("rawStartTranscript", entry.rawTranscript)
                     put("startedAtIso", Instant.ofEpochMilli(entry.startEpochMs).atZone(zoneId).toString())
                 })
@@ -241,26 +238,33 @@ class LlmSemanticEngine(
         }
 
         val prompt = """
-            You are a semantic parser and activity-tree classifier for a personal Time Tracker app.
-            The user may speak in any language or mixed languages (e.g., "play in 波波池 with my son").
+            You are the semantic classifier for "Attention Tracker".
+            The user may speak in any language or mixed languages (e.g., English + Chinese/Cantonese).
+
+            Classify EVERY activity into a strict 3-level Attention Tree:
+            - level1People: WHOM the attention is paid for (e.g. "Son", "Baby", "Self", "Wife", "Family", "Work Team", "Clients", "Friends", "Home"). Use "Self" if it is a solo personal activity.
+            - level2Action: WHAT action is done (1-2 words, e.g. "Playing", "Feeding", "Sleep Soothing", "Coding", "Meeting", "Exercise", "Cooking", "Reading").
+            - level3Detail: SHORT specific detail (1-4 words, e.g. "Ball pit", "Bottle milk", "Cuddling to sleep", "Attention Tracker app", "Morning walk").
+
+            STRICT RULES:
+            - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
+            - Reuse existing level1People and level2Action names from EXISTING TREE whenever they mean the same person/action.
+            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME thing in different words/language (e.g. "baby eating" == "Feeding -> Milk", "ball pit with my boy" == "Son -> Playing -> Ball pit").
+            - Determine intent:
+              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完波波池了"). Set matchedActiveEntryId from ACTIVE SESSIONS.
+              - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
+              - "START" otherwise (default for on-the-spot recording).
+
+            EXAMPLES:
+            Input: "play in 波波池 with my son" -> {"intent":"START","activityPhrase":"play in 波波池 with my son","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Son","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"波波池 means ball pit; playing with son."}
+            Input: "deep work coding" -> {"intent":"START","activityPhrase":"deep work coding","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Coding","level3Detail":"Deep work","reasoning":"Solo focused software engineering."}
 
             NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
             ACTIVE SESSIONS: $activeJson
-            ACTIVITY TREE: $treeJson
+            EXISTING TREE: $treeJson
             USER INPUT: "$cleaned"
 
-            Rules:
-            1. intent:
-               - "END" if ending an active session (e.g. "done", "stop", "finished", "玩完波波池了"). Pick matchedActiveEntryId from ACTIVE SESSIONS.
-               - "COMPLETE_RANGE" if both start & end time or a completed duration are given.
-               - "START" otherwise (default for on-the-spot recording).
-            2. treeAction (for START or COMPLETE_RANGE):
-               - "MERGE_EXISTING_LEAF" if an existing leaf means the SAME activity in other words/language (set targetLeafId).
-               - "ADD_LEAF_TO_PARENT" if a new sub-activity fits an existing parent (set targetParentId + leafName).
-               - "CREATE_NEW_BRANCH" if no existing parent fits (provide concise parentName + leafName).
-
-            Reply with ONLY a single JSON object matching this exact schema:
-            {"intent":"START|END|COMPLETE_RANGE","activityPhrase":"...","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"MERGE_EXISTING_LEAF|ADD_LEAF_TO_PARENT|CREATE_NEW_BRANCH","targetLeafId":null,"targetParentId":null,"parentName":"Parent","leafName":"Leaf","reasoning":"short reason"}
+            Reply with ONLY one valid JSON object matching the example schema.
         """.trimIndent()
 
         return runCatching {
@@ -276,9 +280,12 @@ class LlmSemanticEngine(
 
             val matchedActiveId = if (obj.isNull("matchedActiveEntryId")) null else obj.optLong("matchedActiveEntryId").takeIf { it > 0 }
             val treeAction = runCatching { TreeAction.valueOf(obj.getString("treeAction").uppercase(Locale.ROOT)) }
-                .getOrDefault(TreeAction.CREATE_NEW_BRANCH)
-            val targetLeafId = if (obj.isNull("targetLeafId")) null else obj.optLong("targetLeafId").takeIf { it > 0 }
-            val targetParentId = if (obj.isNull("targetParentId")) null else obj.optLong("targetParentId").takeIf { it > 0 }
+                .getOrDefault(TreeAction.ADD_TO_TREE)
+            val mergeLeafId = if (obj.isNull("mergeLeafId")) null else obj.optLong("mergeLeafId").takeIf { it > 0 }
+
+            val people = cleanLabel(obj.optString("level1People", ""), fallback = "Self")
+            val action = cleanLabel(obj.optString("level2Action", ""), fallback = "Activity")
+            val detail = cleanLabel(obj.optString("level3Detail", ""), fallback = cleaned.take(32))
 
             val interpretation = LlmInterpretation(
                 intent = intent,
@@ -287,21 +294,20 @@ class LlmSemanticEngine(
                 endEpochMs = endMs,
                 matchedActiveEntryId = matchedActiveId,
                 treeAction = treeAction,
-                targetLeafId = targetLeafId,
-                targetParentId = targetParentId,
-                parentName = obj.optString("parentName", "General").ifBlank { "General" },
-                leafName = obj.optString("leafName", cleaned).ifBlank { cleaned },
+                mergeLeafId = mergeLeafId,
+                level1People = people,
+                level2Action = action,
+                level3Detail = detail,
                 reasoning = obj.optString("reasoning", "")
             )
 
             logger.info(
                 "LlmEngine",
-                "Interpreted utterance",
+                "Classified into 3-level Attention Tree",
                 mapOf(
                     "intent" to interpretation.intent.name,
-                    "treeAction" to interpretation.treeAction.name,
-                    "parent" to interpretation.parentName,
-                    "leaf" to interpretation.leafName
+                    "path" to "$people -> $action -> $detail",
+                    "action" to interpretation.treeAction.name
                 )
             )
             interpretation
@@ -314,102 +320,148 @@ class LlmSemanticEngine(
         interpretation: LlmInterpretation,
         rawPhrase: String
     ): CategorizationOutcome {
-        val existingNodes = dao.getAllNodes()
-        val roots = existingNodes.filter { it.parentId == null }
-        val leaves = existingNodes.filter { it.parentId != null }
+        val allNodes = dao.getAllNodes()
+        val nodesById = allNodes.associateBy { it.id }
+        val level1Nodes = allNodes.filter { it.parentId == null }
         val normalizedAlias = rawPhrase.trim().lowercase(Locale.ROOT)
 
-        if (interpretation.treeAction == TreeAction.MERGE_EXISTING_LEAF && interpretation.targetLeafId != null) {
-            val existingLeaf = leaves.firstOrNull { it.id == interpretation.targetLeafId }
-            if (existingLeaf != null) {
+        // 1. Merge into existing Level 3 leaf if LLM matched one
+        if (interpretation.treeAction == TreeAction.MERGE_EXISTING_LEAF && interpretation.mergeLeafId != null) {
+            val existingLeaf = nodesById[interpretation.mergeLeafId]
+            val existingAction = existingLeaf?.parentId?.let { nodesById[it] }
+            val existingPeople = existingAction?.parentId?.let { nodesById[it] }
+            if (existingLeaf != null && existingAction != null && existingPeople != null) {
                 val updatedAliases = (existingLeaf.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + normalizedAlias)
                     .distinct()
                     .joinToString(",")
                 val updatedLeaf = existingLeaf.copy(aliases = updatedAliases)
                 dao.updateNode(updatedLeaf)
-                val parent = roots.firstOrNull { it.id == updatedLeaf.parentId } ?: updatedLeaf
-                logger.info("TreeStore", "Merged into existing leaf", mapOf("leaf" to updatedLeaf.canonicalName, "alias" to normalizedAlias))
-                return CategorizationOutcome(parent, updatedLeaf, TreeAction.MERGE_EXISTING_LEAF)
+                logger.info("TreeStore", "Merged into existing Level 3 node", mapOf("leaf" to updatedLeaf.canonicalName, "alias" to normalizedAlias))
+                return CategorizationOutcome(existingPeople, existingAction, updatedLeaf, TreeAction.MERGE_EXISTING_LEAF)
             }
         }
 
-        val matchedParent = interpretation.targetParentId?.let { pid -> roots.firstOrNull { it.id == pid } }
-            ?: roots.firstOrNull { it.canonicalName.equals(interpretation.parentName, ignoreCase = true) }
-
-        if (matchedParent != null) {
-            val newLeafId = dao.insertNode(
+        // 2. Find or create Level 1 (People)
+        val peopleNode = level1Nodes.firstOrNull {
+            it.canonicalName.equals(interpretation.level1People, ignoreCase = true)
+        } ?: run {
+            val color = dynamicPalette[level1Nodes.size % dynamicPalette.size]
+            val id = dao.insertNode(
                 ActivityNodeEntity(
-                    parentId = matchedParent.id,
-                    canonicalName = interpretation.leafName,
-                    aliases = normalizedAlias,
-                    colorHex = matchedParent.colorHex
+                    parentId = null,
+                    canonicalName = interpretation.level1People,
+                    aliases = interpretation.level1People.lowercase(Locale.ROOT),
+                    colorHex = color
                 )
             )
-            val newLeaf = ActivityNodeEntity(
-                id = newLeafId,
-                parentId = matchedParent.id,
-                canonicalName = interpretation.leafName,
-                aliases = normalizedAlias,
-                colorHex = matchedParent.colorHex
+            ActivityNodeEntity(
+                id = id,
+                parentId = null,
+                canonicalName = interpretation.level1People,
+                aliases = interpretation.level1People.lowercase(Locale.ROOT),
+                colorHex = color
             )
-            logger.info("TreeStore", "Added leaf under existing parent", mapOf("parent" to matchedParent.canonicalName, "leaf" to newLeaf.canonicalName))
-            return CategorizationOutcome(matchedParent, newLeaf, TreeAction.ADD_LEAF_TO_PARENT)
         }
 
-        val branchColor = dynamicPalette[roots.size % dynamicPalette.size]
-        val newParentId = dao.insertNode(
-            ActivityNodeEntity(
-                parentId = null,
-                canonicalName = interpretation.parentName,
-                aliases = interpretation.parentName.lowercase(Locale.ROOT),
-                colorHex = branchColor
+        // 3. Find or create Level 2 (Action) under Level 1 (People)
+        val level2Candidates = allNodes.filter { it.parentId == peopleNode.id }
+        val actionNode = level2Candidates.firstOrNull {
+            it.canonicalName.equals(interpretation.level2Action, ignoreCase = true)
+        } ?: run {
+            val id = dao.insertNode(
+                ActivityNodeEntity(
+                    parentId = peopleNode.id,
+                    canonicalName = interpretation.level2Action,
+                    aliases = interpretation.level2Action.lowercase(Locale.ROOT),
+                    colorHex = peopleNode.colorHex
+                )
             )
-        )
-        val newParent = ActivityNodeEntity(
-            id = newParentId,
-            parentId = null,
-            canonicalName = interpretation.parentName,
-            aliases = interpretation.parentName.lowercase(Locale.ROOT),
-            colorHex = branchColor
-        )
-        val newLeafId = dao.insertNode(
             ActivityNodeEntity(
-                parentId = newParentId,
-                canonicalName = interpretation.leafName,
+                id = id,
+                parentId = peopleNode.id,
+                canonicalName = interpretation.level2Action,
+                aliases = interpretation.level2Action.lowercase(Locale.ROOT),
+                colorHex = peopleNode.colorHex
+            )
+        }
+
+        // 4. Find or create Level 3 (Short Detail) under Level 2 (Action)
+        val level3Candidates = allNodes.filter { it.parentId == actionNode.id }
+        val existingDetail = level3Candidates.firstOrNull {
+            it.canonicalName.equals(interpretation.level3Detail, ignoreCase = true)
+        }
+        val detailNode = if (existingDetail != null) {
+            val updatedAliases = (existingDetail.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + normalizedAlias)
+                .distinct()
+                .joinToString(",")
+            val updated = existingDetail.copy(aliases = updatedAliases)
+            dao.updateNode(updated)
+            updated
+        } else {
+            val id = dao.insertNode(
+                ActivityNodeEntity(
+                    parentId = actionNode.id,
+                    canonicalName = interpretation.level3Detail,
+                    aliases = normalizedAlias,
+                    colorHex = peopleNode.colorHex
+                )
+            )
+            ActivityNodeEntity(
+                id = id,
+                parentId = actionNode.id,
+                canonicalName = interpretation.level3Detail,
                 aliases = normalizedAlias,
-                colorHex = branchColor
+                colorHex = peopleNode.colorHex
             )
+        }
+
+        val outcome = CategorizationOutcome(
+            peopleNode = peopleNode,
+            actionNode = actionNode,
+            detailNode = detailNode,
+            action = if (existingDetail != null) TreeAction.MERGE_EXISTING_LEAF else TreeAction.ADD_TO_TREE
         )
-        val newLeaf = ActivityNodeEntity(
-            id = newLeafId,
-            parentId = newParentId,
-            canonicalName = interpretation.leafName,
-            aliases = normalizedAlias,
-            colorHex = branchColor
-        )
-        logger.info("TreeStore", "Created new branch and leaf", mapOf("branch" to newParent.canonicalName, "leaf" to newLeaf.canonicalName))
-        return CategorizationOutcome(newParent, newLeaf, TreeAction.CREATE_NEW_BRANCH)
+        logger.info("TreeStore", "Persisted 3-level Attention Tree node", mapOf("path" to outcome.fullPath))
+        return outcome
     }
 
-    private fun buildTreeJson(nodes: List<ActivityNodeEntity>): JSONArray {
-        val roots = nodes.filter { it.parentId == null }
-        val leavesByParent = nodes.filter { it.parentId != null }.groupBy { it.parentId }
+    private fun build3LevelTreeJson(nodes: List<ActivityNodeEntity>): JSONArray {
+        val level1 = nodes.filter { it.parentId == null }
+        val byParent = nodes.filter { it.parentId != null }.groupBy { it.parentId }
         return JSONArray().apply {
-            roots.forEach { root ->
+            level1.forEach { person ->
                 put(JSONObject().apply {
-                    put("parentId", root.id)
-                    put("parentName", root.canonicalName)
-                    put("leaves", JSONArray().apply {
-                        leavesByParent[root.id].orEmpty().forEach { leaf ->
+                    put("people", person.canonicalName)
+                    put("actions", JSONArray().apply {
+                        byParent[person.id].orEmpty().forEach { action ->
                             put(JSONObject().apply {
-                                put("leafId", leaf.id)
-                                put("leafName", leaf.canonicalName)
-                                put("aliases", leaf.aliases)
+                                put("action", action.canonicalName)
+                                put("details", JSONArray().apply {
+                                    byParent[action.id].orEmpty().forEach { detail ->
+                                        put(JSONObject().apply {
+                                            put("leafId", detail.id)
+                                            put("detail", detail.canonicalName)
+                                            put("aliases", detail.aliases)
+                                        })
+                                    }
+                                })
                             })
                         }
                     })
                 })
             }
+        }
+    }
+
+    private fun cleanLabel(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("General Activity")
+            .removePrefix("General")
+            .trim(' ', '-', ':', '>')
+        return if (trimmed.isBlank() || trimmed.equals("General", true) || trimmed.equals("Other", true)) {
+            fallback
+        } else {
+            trimmed
         }
     }
 

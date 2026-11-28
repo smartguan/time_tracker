@@ -261,7 +261,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             val outcome = app.semanticEngine.persistTreeDecision(interp, interp.activityPhrase)
             dao.insertEntry(
                 TimeEntryEntity(
-                    nodeId = outcome.leafNode.id,
+                    nodeId = outcome.detailNode.id,
                     rawTranscript = rawTranscript,
                     startEpochMs = interp.startEpochMs,
                     endEpochMs = null,
@@ -272,11 +272,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             logger.info(
                 "Record",
                 "Started active activity via LLM",
-                mapOf(
-                    "branch" to outcome.parentNode.canonicalName,
-                    "leaf" to outcome.leafNode.canonicalName,
-                    "action" to outcome.action.name
-                )
+                mapOf("path" to outcome.fullPath, "action" to outcome.action.name)
             )
             _recordState.update {
                 it.copy(
@@ -285,7 +281,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     manualInput = "",
                     pendingRange = null,
                     lastSavedOutcome = outcome,
-                    statusMessage = "Started: ${outcome.parentNode.canonicalName} → ${outcome.leafNode.canonicalName}",
+                    statusMessage = "Started: ${outcome.fullPath}",
                     errorMessage = null
                 )
             }
@@ -360,7 +356,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 val endMs = (interp.endEpochMs ?: System.currentTimeMillis()).coerceAtLeast(interp.startEpochMs + 60_000L)
                 dao.insertEntry(
                     TimeEntryEntity(
-                        nodeId = outcome.leafNode.id,
+                        nodeId = outcome.detailNode.id,
                         rawTranscript = rawTranscript,
                         startEpochMs = interp.startEpochMs,
                         endEpochMs = endMs,
@@ -368,14 +364,14 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                         localeTag = Locale.getDefault().toLanguageTag()
                     )
                 )
-                logger.info("Record", "Saved completed range via LLM", mapOf("leaf" to outcome.leafNode.canonicalName))
+                logger.info("Record", "Saved completed range via LLM", mapOf("path" to outcome.fullPath))
                 _recordState.update {
                     it.copy(
                         pendingRange = null,
                         liveTranscript = "",
                         manualInput = "",
                         lastSavedOutcome = outcome,
-                        statusMessage = "Saved under ${outcome.parentNode.canonicalName} → ${outcome.leafNode.canonicalName}",
+                        statusMessage = "Saved: ${outcome.fullPath}",
                         errorMessage = null
                     )
                 }
@@ -463,13 +459,19 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             val zone = ZoneId.systemDefault()
             val localeTag = Locale.getDefault().toLanguageTag()
 
-            val parentBabyId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Baby Sitting", colorHex = 0xFFEC4899))
-            val leafFeedId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Feeding Baby", aliases = "feeding baby,baby eating", colorHex = 0xFFEC4899))
-            val leafPlayId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Ball Pit Play", aliases = "play in 波波池 with my son,ball pit with my boy", colorHex = 0xFFEC4899))
-            val leafCuddleId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Cuddling Baby to Sleep", aliases = "cuddling baby to sleep", colorHex = 0xFFEC4899))
+            // Level 1: Son -> Level 2: Playing / Feeding / Sleep Soothing -> Level 3: Short Details
+            val sonId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Son", colorHex = 0xFFEC4899))
+            val feedActionId = dao.insertNode(ActivityNodeEntity(parentId = sonId, canonicalName = "Feeding", colorHex = 0xFFEC4899))
+            val feedDetailId = dao.insertNode(ActivityNodeEntity(parentId = feedActionId, canonicalName = "Bottle milk", aliases = "feeding baby,baby eating", colorHex = 0xFFEC4899))
+            val playActionId = dao.insertNode(ActivityNodeEntity(parentId = sonId, canonicalName = "Playing", colorHex = 0xFFEC4899))
+            val ballPitDetailId = dao.insertNode(ActivityNodeEntity(parentId = playActionId, canonicalName = "Ball pit", aliases = "play in 波波池 with my son,ball pit with my boy", colorHex = 0xFFEC4899))
+            val sleepActionId = dao.insertNode(ActivityNodeEntity(parentId = sonId, canonicalName = "Sleep Soothing", colorHex = 0xFFEC4899))
+            val cuddleDetailId = dao.insertNode(ActivityNodeEntity(parentId = sleepActionId, canonicalName = "Cuddling to sleep", aliases = "cuddling baby to sleep", colorHex = 0xFFEC4899))
 
-            val parentWorkId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Work", colorHex = 0xFF3B82F6))
-            val leafCodeId = dao.insertNode(ActivityNodeEntity(parentId = parentWorkId, canonicalName = "Deep Work Coding", aliases = "deep work coding", colorHex = 0xFF3B82F6))
+            // Level 1: Self -> Level 2: Coding -> Level 3: Attention Tracker app
+            val selfId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Self", colorHex = 0xFF3B82F6))
+            val codeActionId = dao.insertNode(ActivityNodeEntity(parentId = selfId, canonicalName = "Coding", colorHex = 0xFF3B82F6))
+            val codeDetailId = dao.insertNode(ActivityNodeEntity(parentId = codeActionId, canonicalName = "Attention Tracker app", aliases = "deep work coding", colorHex = 0xFF3B82F6))
 
             fun addEntry(nodeId: Long, raw: String, h1: Int, m1: Int, h2: Int, m2: Int) = TimeEntryEntity(
                 nodeId = nodeId,
@@ -481,15 +483,15 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             )
 
             listOf(
-                addEntry(leafFeedId, "Feeding baby | End: Done", 7, 30, 8, 0),
-                addEntry(leafCodeId, "Deep work coding | End: Stop", 9, 0, 11, 0),
-                addEntry(leafFeedId, "Baby eating | End: Finished", 12, 15, 12, 45),
-                addEntry(leafPlayId, "Play in 波波池 with my son | End: Done", 15, 0, 16, 0),
-                addEntry(leafCuddleId, "Cuddling baby to sleep | End: Done", 22, 30, 23, 0)
+                addEntry(feedDetailId, "Feeding baby | End: Done", 7, 30, 8, 0),
+                addEntry(codeDetailId, "Deep work coding | End: Stop", 9, 0, 11, 0),
+                addEntry(feedDetailId, "Baby eating | End: Finished", 12, 15, 12, 45),
+                addEntry(ballPitDetailId, "Play in 波波池 with my son | End: Done", 15, 0, 16, 0),
+                addEntry(cuddleDetailId, "Cuddling baby to sleep | End: Done", 22, 30, 23, 0)
             ).forEach { dao.insertEntry(it) }
 
-            logger.info("Demo", "Loaded sample day activities", mapOf("count" to 5))
-            _recordState.update { it.copy(statusMessage = "Loaded sample day (including \"play in 波波池 with my son\" under Baby Sitting → Ball Pit Play).") }
+            logger.info("Demo", "Loaded 3-level Attention Tree sample day", mapOf("count" to 5))
+            _recordState.update { it.copy(statusMessage = "Loaded sample day (People → Action → Short Detail).") }
         }
     }
 

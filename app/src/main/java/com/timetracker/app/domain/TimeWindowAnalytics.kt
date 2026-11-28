@@ -47,13 +47,20 @@ data class TreeLeafSummary(
     val sessionCount: Int
 )
 
+data class TreeActionSummary(
+    val actionNodeId: Long,
+    val actionName: String,
+    val totalMinutes: Long,
+    val details: List<TreeLeafSummary>
+)
+
 data class TreeBranchSummary(
     val rootNodeId: Long,
-    val name: String,
+    val name: String, // Level 1: People
     val colorHex: Long,
     val totalMinutes: Long,
     val percentage: Float,
-    val leaves: List<TreeLeafSummary>
+    val actions: List<TreeActionSummary>
 )
 
 data class WindowAnalytics(
@@ -114,14 +121,23 @@ object TimeWindowAnalytics {
     ): WindowAnalytics {
         val nodeById = nodes.associateBy { it.id }
 
-        fun findRoot(node: ActivityNodeEntity?): ActivityNodeEntity? {
-            var current = node
+        // Resolve (Level 1 People, Level 2 Action, Level 3 Detail) for any node depth
+        fun resolveHierarchy(node: ActivityNodeEntity?): Triple<ActivityNodeEntity, ActivityNodeEntity, ActivityNodeEntity>? {
+            val leaf = node ?: return null
+            val chain = mutableListOf(leaf)
+            var current = leaf
             var guard = 0
-            while (current?.parentId != null && guard < 10) {
-                current = nodeById[current.parentId]
+            while (current.parentId != null && guard < 6) {
+                val parent = nodeById[current.parentId] ?: break
+                chain.add(0, parent)
+                current = parent
                 guard++
             }
-            return current
+            return when (chain.size) {
+                1 -> Triple(chain[0], chain[0], chain[0])
+                2 -> Triple(chain[0], chain[1], chain[1])
+                else -> Triple(chain[0], chain[1], chain.last())
+            }
         }
 
         val totalMinutes = entries.sumOf { it.durationMinutes }
@@ -130,37 +146,47 @@ object TimeWindowAnalytics {
         val sessionCount = entries.size
         val avgSession = if (sessionCount > 0) totalMinutes / sessionCount else 0L
 
-        // Group by root branch -> leaf node
-        val byRoot = mutableMapOf<Long, MutableList<TimeEntryEntity>>()
-        for (entry in entries) {
-            val leaf = nodeById[entry.nodeId]
-            val root = findRoot(leaf) ?: continue
-            byRoot.getOrPut(root.id) { mutableListOf() }.add(entry)
+        // Group by Level 1 (People) -> Level 2 (Action) -> Level 3 (Detail)
+        val resolvedEntries = entries.mapNotNull { entry ->
+            val triple = resolveHierarchy(nodeById[entry.nodeId]) ?: return@mapNotNull null
+            entry to triple
         }
 
-        val treeBranches = byRoot.entries.mapNotNull { (rootId, rootEntries) ->
-            val rootNode = nodeById[rootId] ?: return@mapNotNull null
-            val branchMinutes = rootEntries.sumOf { it.durationMinutes }
-            val pctOfWindow = branchMinutes.toFloat() / effectiveWindowMins.toFloat()
+        val treeBranches = resolvedEntries.groupBy { it.second.first.id }.mapNotNull { (peopleId, peopleItems) ->
+            val peopleNode = nodeById[peopleId] ?: return@mapNotNull null
+            val peopleMinutes = peopleItems.sumOf { it.first.durationMinutes }
+            val pctOfWindow = peopleMinutes.toFloat() / effectiveWindowMins.toFloat()
 
-            val leafSummaries = rootEntries.groupBy { it.nodeId }.mapNotNull { (leafId, leafEntries) ->
-                val leafNode = nodeById[leafId] ?: return@mapNotNull null
-                TreeLeafSummary(
-                    nodeId = leafNode.id,
-                    canonicalName = leafNode.canonicalName,
-                    aliases = leafNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() },
-                    totalMinutes = leafEntries.sumOf { it.durationMinutes },
-                    sessionCount = leafEntries.size
+            val actionSummaries = peopleItems.groupBy { it.second.second.id }.mapNotNull { (actionId, actionItems) ->
+                val actionNode = nodeById[actionId] ?: return@mapNotNull null
+                val actionMinutes = actionItems.sumOf { it.first.durationMinutes }
+
+                val detailSummaries = actionItems.groupBy { it.second.third.id }.mapNotNull { (detailId, detailItems) ->
+                    val detailNode = nodeById[detailId] ?: return@mapNotNull null
+                    TreeLeafSummary(
+                        nodeId = detailNode.id,
+                        canonicalName = detailNode.canonicalName,
+                        aliases = detailNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() },
+                        totalMinutes = detailItems.sumOf { it.first.durationMinutes },
+                        sessionCount = detailItems.size
+                    )
+                }.sortedByDescending { it.totalMinutes }
+
+                TreeActionSummary(
+                    actionNodeId = actionNode.id,
+                    actionName = actionNode.canonicalName,
+                    totalMinutes = actionMinutes,
+                    details = detailSummaries
                 )
             }.sortedByDescending { it.totalMinutes }
 
             TreeBranchSummary(
-                rootNodeId = rootNode.id,
-                name = rootNode.canonicalName,
-                colorHex = rootNode.colorHex,
-                totalMinutes = branchMinutes,
+                rootNodeId = peopleNode.id,
+                name = peopleNode.canonicalName,
+                colorHex = peopleNode.colorHex,
+                totalMinutes = peopleMinutes,
                 percentage = pctOfWindow,
-                leaves = leafSummaries
+                actions = actionSummaries
             )
         }.sortedByDescending { it.totalMinutes }
 
