@@ -4,13 +4,13 @@ import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.AppLogEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.data.local.TimeTrackerDao
-import com.timetracker.app.domain.ActivityTreeCategorizer
-import com.timetracker.app.domain.MatchType
-import com.timetracker.app.domain.ParseResult
+import com.timetracker.app.domain.LlmSemanticEngine
+import com.timetracker.app.domain.LlmTransport
 import com.timetracker.app.domain.RecommendationEngine
 import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.domain.TimeWindowPreset
-import com.timetracker.app.domain.VoiceInputParser
+import com.timetracker.app.domain.TreeAction
+import com.timetracker.app.domain.VoiceIntent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -28,91 +28,117 @@ class TimeTrackerDomainTest {
     private val fixedNow = ZonedDateTime.of(2026, 11, 28, 15, 0, 0, 0, testZone)
 
     @Test
-    fun voiceParser_parsesExplicitTimeRangeAndDuration() {
-        val parser = VoiceInputParser()
-
-        val r1 = parser.parse("Feeding baby from 9:00 AM to 9:30 AM", fixedNow, testZone, Locale.US)
-        assertTrue(r1 is ParseResult.Success)
-        val p1 = (r1 as ParseResult.Success).parsed
-        assertEquals("Feeding baby", p1.activityPhrase)
-        assertEquals(30L, (p1.endEpochMs - p1.startEpochMs) / 60_000L)
-        assertEquals("America/Los_Angeles", p1.zoneId)
-
-        val r2 = parser.parse("Cuddling baby to sleep 14:00 to 14:35", fixedNow, testZone, Locale.US)
-        assertTrue(r2 is ParseResult.Success)
-        val p2 = (r2 as ParseResult.Success).parsed
-        assertEquals("Cuddling baby to sleep", p2.activityPhrase)
-        assertEquals(35L, (p2.endEpochMs - p2.startEpochMs) / 60_000L)
-
-        val r3 = parser.parse("Morning walk for 45 minutes", fixedNow, testZone, Locale.US)
-        assertTrue(r3 is ParseResult.Success)
-        val p3 = (r3 as ParseResult.Success).parsed
-        assertEquals("Morning walk", p3.activityPhrase)
-        assertEquals(45L, (p3.endEpochMs - p3.startEpochMs) / 60_000L)
-    }
-
-    @Test
-    fun voiceParser_parsesSeparateStartAndEndCommands() {
-        val parser = VoiceInputParser()
-
-        val startNow = parser.parse("Start feeding baby", fixedNow, testZone, Locale.US)
-        assertTrue(startNow is ParseResult.StartActivity)
-        assertEquals("feeding baby", (startNow as ParseResult.StartActivity).activityPhrase)
-        assertEquals(fixedNow.toInstant().toEpochMilli(), startNow.startEpochMs)
-
-        val startAtTime = parser.parse("Feeding baby at 2:15 PM", fixedNow, testZone, Locale.US)
-        assertTrue(startAtTime is ParseResult.StartActivity)
-        assertEquals("Feeding baby", (startAtTime as ParseResult.StartActivity).activityPhrase)
-        assertEquals(
-            ZonedDateTime.of(2026, 11, 28, 14, 15, 0, 0, testZone).toInstant().toEpochMilli(),
-            startAtTime.startEpochMs
-        )
-
-        val endGeneric = parser.parse("Done", fixedNow, testZone, Locale.US)
-        assertTrue(endGeneric is ParseResult.EndActivity)
-        assertEquals(null, (endGeneric as ParseResult.EndActivity).activityPhrase)
-
-        val endNamed = parser.parse("Finished feeding baby at 2:45 PM", fixedNow, testZone, Locale.US)
-        assertTrue(endNamed is ParseResult.EndActivity)
-        assertEquals("feeding baby", (endNamed as ParseResult.EndActivity).activityPhrase)
-        assertEquals(
-            ZonedDateTime.of(2026, 11, 28, 14, 45, 0, 0, testZone).toInstant().toEpochMilli(),
-            endNamed.endEpochMs
-        )
-    }
-
-    @Test
-    fun categorizer_groupsBabyActivitiesAndMergesSynonymsAndGrowsDynamically() = runTest {
+    fun llmSemanticEngine_handlesMultilingualStartMergeAndEnd() = runTest {
         val fakeDao = InMemoryDao()
-        val categorizer = ActivityTreeCategorizer(fakeDao)
+        var cannedJson = """
+            {
+              "intent": "START",
+              "activityPhrase": "play in 波波池 with my son",
+              "startTimeIso": "2026-11-28T15:00:00-08:00",
+              "endTimeIso": null,
+              "matchedActiveEntryId": null,
+              "treeAction": "CREATE_NEW_BRANCH",
+              "targetLeafId": null,
+              "targetParentId": null,
+              "parentName": "Parenting",
+              "leafName": "Ball Pit Play",
+              "reasoning": "波波池 means ball pit; playing with son belongs under Parenting."
+            }
+        """.trimIndent()
 
-        // 1. "feeding baby" creates Baby Sitting -> Feeding Baby
-        val feedOutcome = categorizer.categorizeAndPersist("feeding baby")
-        assertEquals("Baby Sitting", feedOutcome.parentNode.canonicalName)
-        assertEquals("Feeding Baby", feedOutcome.leafNode.canonicalName)
-        assertEquals(MatchType.NEW_BRANCH_AND_LEAF, feedOutcome.matchType)
+        val fakeTransport = object : LlmTransport {
+            override suspend fun generateJson(apiKey: String, prompt: String): String = cannedJson
+        }
+        val engine = LlmSemanticEngine(fakeDao, fakeTransport)
 
-        // 2. "baby eating" merges into the EXACT SAME leaf node
-        val eatOutcome = categorizer.categorizeAndPersist("baby eating")
-        assertEquals(feedOutcome.parentNode.id, eatOutcome.parentNode.id)
-        assertEquals(feedOutcome.leafNode.id, eatOutcome.leafNode.id)
-        assertEquals(MatchType.SEMANTIC_MERGED_NODE, eatOutcome.matchType)
-        assertTrue(eatOutcome.leafNode.aliases.contains("baby eating"))
+        // 1. Mixed-language START ("play in 波波池 with my son") dynamically grows Parenting -> Ball Pit Play
+        val startResult = engine.interpretUtterance(
+            apiKey = "test-key",
+            transcript = "play in 波波池 with my son",
+            activeEntries = emptyList(),
+            existingNodes = fakeDao.getAllNodes(),
+            now = fixedNow,
+            zoneId = testZone,
+            locale = Locale.US
+        ).getOrThrow()
+        assertEquals(VoiceIntent.START, startResult.intent)
+        val created = engine.persistTreeDecision(startResult, startResult.activityPhrase)
+        assertEquals("Parenting", created.parentNode.canonicalName)
+        assertEquals("Ball Pit Play", created.leafNode.canonicalName)
+        assertEquals(TreeAction.CREATE_NEW_BRANCH, created.action)
 
-        // 3. "cuddling baby to sleep" adds a sibling leaf under "Baby Sitting"
-        val cuddleOutcome = categorizer.categorizeAndPersist("cuddling baby to sleep")
-        assertEquals(feedOutcome.parentNode.id, cuddleOutcome.parentNode.id)
-        assertEquals("Cuddling Baby To Sleep", cuddleOutcome.leafNode.canonicalName)
-        assertEquals(MatchType.NEW_LEAF_UNDER_EXISTING_PARENT, cuddleOutcome.matchType)
+        // 2. Later differently-worded phrase ("ball pit with my boy") merges into the EXACT SAME leaf node
+        cannedJson = """
+            {
+              "intent": "START",
+              "activityPhrase": "ball pit with my boy",
+              "startTimeIso": "2026-11-28T16:00:00-08:00",
+              "endTimeIso": null,
+              "matchedActiveEntryId": null,
+              "treeAction": "MERGE_EXISTING_LEAF",
+              "targetLeafId": ${created.leafNode.id},
+              "targetParentId": ${created.parentNode.id},
+              "parentName": "Parenting",
+              "leafName": "Ball Pit Play",
+              "reasoning": "Semantically identical to Ball Pit Play (波波池)."
+            }
+        """.trimIndent()
 
-        // 4. Unseen domain dynamically grows a new branch & leaf
-        val violinOutcome = categorizer.categorizeAndPersist("practicing violin")
-        assertEquals(MatchType.NEW_BRANCH_AND_LEAF, violinOutcome.matchType)
-        assertTrue(violinOutcome.parentNode.id != feedOutcome.parentNode.id)
+        val mergeResult = engine.interpretUtterance(
+            apiKey = "test-key",
+            transcript = "ball pit with my boy",
+            activeEntries = emptyList(),
+            existingNodes = fakeDao.getAllNodes(),
+            now = fixedNow,
+            zoneId = testZone,
+            locale = Locale.US
+        ).getOrThrow()
+        val merged = engine.persistTreeDecision(mergeResult, mergeResult.activityPhrase)
+        assertEquals(created.leafNode.id, merged.leafNode.id)
+        assertEquals(TreeAction.MERGE_EXISTING_LEAF, merged.action)
+        assertTrue(merged.leafNode.aliases.contains("ball pit with my boy"))
+        assertTrue(merged.leafNode.aliases.contains("play in 波波池 with my son"))
+
+        // 3. Separate multilingual END ("玩完波波池了") matches the active entry ID
+        cannedJson = """
+            {
+              "intent": "END",
+              "activityPhrase": "Ball Pit Play",
+              "startTimeIso": "2026-11-28T15:00:00-08:00",
+              "endTimeIso": "2026-11-28T15:45:00-08:00",
+              "matchedActiveEntryId": 99,
+              "treeAction": "MERGE_EXISTING_LEAF",
+              "targetLeafId": ${created.leafNode.id},
+              "targetParentId": ${created.parentNode.id},
+              "parentName": "Parenting",
+              "leafName": "Ball Pit Play",
+              "reasoning": "User finished playing in the ball pit."
+            }
+        """.trimIndent()
+        val activeEntry = TimeEntryEntity(
+            id = 99L,
+            nodeId = created.leafNode.id,
+            rawTranscript = "play in 波波池 with my son",
+            startEpochMs = fixedNow.toInstant().toEpochMilli(),
+            endEpochMs = null,
+            zoneId = testZone.id,
+            localeTag = "en-US"
+        )
+        val endResult = engine.interpretUtterance(
+            apiKey = "test-key",
+            transcript = "玩完波波池了",
+            activeEntries = listOf(activeEntry),
+            existingNodes = fakeDao.getAllNodes(),
+            now = fixedNow.plusMinutes(45),
+            zoneId = testZone,
+            locale = Locale.US
+        ).getOrThrow()
+        assertEquals(VoiceIntent.END, endResult.intent)
+        assertEquals(99L, endResult.matchedActiveEntryId)
     }
 
     @Test
-    fun analyticsAndRecommender_produceFactualMetricsAndGroundedInsights() {
+    fun analyticsAndRecommender_produceFactualMetricsWithUntrackedSlice() {
         val rootBaby = ActivityNodeEntity(id = 1, parentId = null, canonicalName = "Baby Sitting")
         val leafFeed = ActivityNodeEntity(id = 2, parentId = 1, canonicalName = "Feeding Baby", aliases = "feeding baby,baby eating")
         val leafCuddle = ActivityNodeEntity(id = 3, parentId = 1, canonicalName = "Cuddling Baby to Sleep")
@@ -144,7 +170,6 @@ class TimeTrackerDomainTest {
         assertEquals(3, analytics.sessionCount)
         assertEquals("Work", analytics.topCategoryName)
         assertEquals(2, analytics.treeBranches.size)
-        // Slices include 2 tracked branches + 1 Untracked slice
         assertEquals(3, analytics.categorySlices.size)
         val untrackedSlice = analytics.categorySlices.first { it.rootNodeId == TimeWindowAnalytics.UNTRACKED_NODE_ID }
         assertEquals(1260L, untrackedSlice.totalMinutes)

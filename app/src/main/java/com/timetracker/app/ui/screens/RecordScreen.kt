@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
@@ -35,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,9 +70,11 @@ import java.util.Locale
 @Composable
 fun RecordScreen(
     state: RecordUiState,
+    hasApiKey: Boolean,
     activeEntries: List<TimeEntryEntity>,
     recentEntries: List<TimeEntryEntity>,
     allNodes: List<ActivityNodeEntity>,
+    onOpenSettings: () -> Unit,
     onToggleMic: () -> Unit,
     onManualInputChanged: (String) -> Unit,
     onParseManual: () -> Unit,
@@ -85,7 +89,6 @@ fun RecordScreen(
     val locale = Locale.getDefault()
     val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
 
-    // Tick every second only when an activity is actively running
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(activeEntries.isNotEmpty()) {
         while (activeEntries.isNotEmpty()) {
@@ -110,7 +113,43 @@ fun RecordScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Live In-Progress Activities (Started separately, waiting for End)
+        if (!hasApiKey) {
+            item {
+                Card(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Key,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Configure Gemini API Key",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                text = "Tap here to add your Gemini API key for multilingual AI voice understanding & tree classification.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live In-Progress Activities
         if (activeEntries.isNotEmpty()) {
             item {
                 Text(
@@ -192,7 +231,7 @@ fun RecordScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "${zone.id} • ${locale.toLanguageTag()}",
+                        text = "${zone.id} • ${locale.toLanguageTag()} • AI Semantic Engine",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -212,18 +251,27 @@ fun RecordScreen(
                         }
                         Surface(
                             onClick = onToggleMic,
+                            enabled = !state.isProcessingLlm,
                             shape = CircleShape,
                             color = if (state.isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(84.dp),
                             shadowElevation = 6.dp
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (state.isListening) Icons.Default.Stop else Icons.Default.Mic,
-                                    contentDescription = if (state.isListening) "Stop listening" else "Start voice recording",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(38.dp)
-                                )
+                                if (state.isProcessingLlm) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (state.isListening) Icons.Default.Stop else Icons.Default.Mic,
+                                        contentDescription = if (state.isListening) "Stop listening" else "Start voice recording",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -231,16 +279,17 @@ fun RecordScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = when {
+                            state.isProcessingLlm -> "Understanding & classifying with AI..."
                             state.isListening -> "Listening..."
                             activeEntries.isNotEmpty() -> "Tap to say \"Done\" or start another activity"
-                            else -> "Tap to start an activity by voice"
+                            else -> "Tap to start an activity in any language"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Start: \"Feeding baby\" or \"Start coding at 2:15 PM\"\nEnd later: \"Done\", \"Stop\", or \"End feeding baby\"",
+                        text = "Start: \"Play in 波波池 with my son\" or \"Feeding baby\"\nEnd later: \"Done\", \"玩完波波池了\", or tap End above",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -268,14 +317,15 @@ fun RecordScreen(
                             value = state.manualInput,
                             onValueChange = onManualInputChanged,
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("Or type: \"Feeding baby\" or \"Done\"") },
+                            enabled = !state.isProcessingLlm,
+                            placeholder = { Text("Or type any language: \"play in 波波池 with my son\"") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         IconButton(
                             onClick = onParseManual,
-                            enabled = state.manualInput.isNotBlank()
+                            enabled = state.manualInput.isNotBlank() && !state.isProcessingLlm
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Submit text")
                         }
@@ -301,7 +351,7 @@ fun RecordScreen(
             }
         }
 
-        if (state.statusMessage != null && state.pendingParsed == null) {
+        if (state.statusMessage != null && state.pendingRange == null) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -318,11 +368,12 @@ fun RecordScreen(
             }
         }
 
-        state.pendingParsed?.let { pending ->
+        state.pendingRange?.let { (_, interp) ->
             item {
-                val startStr = Instant.ofEpochMilli(pending.startEpochMs).atZone(zone).format(timeFormatter)
-                val endStr = Instant.ofEpochMilli(pending.endEpochMs).atZone(zone).format(timeFormatter)
-                val mins = ((pending.endEpochMs - pending.startEpochMs) / 60_000L).coerceAtLeast(0L)
+                val endMs = interp.endEpochMs ?: System.currentTimeMillis()
+                val startStr = Instant.ofEpochMilli(interp.startEpochMs).atZone(zone).format(timeFormatter)
+                val endStr = Instant.ofEpochMilli(endMs).atZone(zone).format(timeFormatter)
+                val mins = ((endMs - interp.startEpochMs) / 60_000L).coerceAtLeast(0L)
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -331,13 +382,13 @@ fun RecordScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Confirm Past Activity",
+                            text = "Confirm AI-Parsed Activity",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = pending.activityPhrase,
+                            text = "${interp.parentName} → ${interp.leafName}",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -346,11 +397,13 @@ fun RecordScreen(
                             text = "$startStr – $endStr (${TimeWindowAnalytics.formatDuration(mins)})",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        Text(
-                            text = pending.confidenceNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (interp.reasoning.isNotBlank()) {
+                            Text(
+                                text = interp.reasoning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onConfirmSave, modifier = Modifier.weight(1f)) {
@@ -389,7 +442,7 @@ fun RecordScreen(
         if (recentEntries.isEmpty()) {
             item {
                 Text(
-                    text = "No completed activities yet. Say \"Feeding baby\" to start one now, then say \"Done\" when finished.",
+                    text = "No completed activities yet. Start an activity by voice or load a sample day.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

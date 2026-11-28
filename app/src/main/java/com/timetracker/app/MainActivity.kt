@@ -134,9 +134,11 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             when (selectedTab) {
                 0 -> RecordScreen(
                     state = recordState,
+                    hasApiKey = geminiApiKey.isNotBlank(),
                     activeEntries = activeEntries,
                     recentEntries = recentEntries,
                     allNodes = allNodes,
+                    onOpenSettings = { showLogsSettings = true },
                     onToggleMic = {
                         if (recordState.isListening) {
                             voiceManager.stopListening()
@@ -155,7 +157,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     },
                     onManualInputChanged = vm::onManualInputChanged,
                     onParseManual = { vm.parseTranscript(recordState.manualInput) },
-                    onConfirmSave = vm::savePendingActivity,
+                    onConfirmSave = vm::savePendingRange,
                     onDismissPending = vm::dismissPending,
                     onEndActiveNow = vm::endActiveEntryNow,
                     onDeleteEntry = vm::deleteEntry,

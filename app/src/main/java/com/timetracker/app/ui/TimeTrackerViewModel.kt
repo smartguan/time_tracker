@@ -10,11 +10,11 @@ import com.timetracker.app.data.local.AppLogEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.domain.CategorizationOutcome
 import com.timetracker.app.domain.FactualSnapshot
-import com.timetracker.app.domain.ParseResult
-import com.timetracker.app.domain.ParsedActivityInput
+import com.timetracker.app.domain.LlmInterpretation
 import com.timetracker.app.domain.RecommendationItem
 import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.domain.TimeWindowPreset
+import com.timetracker.app.domain.VoiceIntent
 import com.timetracker.app.domain.WindowAnalytics
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,9 +33,10 @@ import java.util.Locale
 
 data class RecordUiState(
     val isListening: Boolean = false,
+    val isProcessingLlm: Boolean = false,
     val liveTranscript: String = "",
     val manualInput: String = "",
-    val pendingParsed: ParsedActivityInput? = null,
+    val pendingRange: Pair<String, LlmInterpretation>? = null,
     val lastSavedOutcome: CategorizationOutcome? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
@@ -163,7 +164,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RecommendUiState())
 
-    // --- Record Actions ---
+    // --- Record Actions (LLM-Powered Semantic Understanding) ---
     fun setListening(listening: Boolean) {
         _recordState.update { it.copy(isListening = listening, errorMessage = null) }
     }
@@ -177,144 +178,145 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun parseTranscript(transcript: String) {
-        val result = app.voiceParser.parse(
-            transcript = transcript,
-            now = ZonedDateTime.now(),
-            zoneId = ZoneId.systemDefault(),
-            locale = Locale.getDefault()
-        )
-        when (result) {
-            is ParseResult.StartActivity -> startActivityImmediately(result)
-            is ParseResult.EndActivity -> endActivityFromVoice(result)
-            is ParseResult.Success -> {
-                _recordState.update {
-                    it.copy(
-                        isListening = false,
-                        liveTranscript = transcript,
-                        manualInput = transcript,
-                        pendingParsed = result.parsed,
-                        errorMessage = null,
-                        statusMessage = result.parsed.confidenceNote
-                    )
-                }
-            }
-            is ParseResult.Failure -> {
-                _recordState.update {
-                    it.copy(
-                        isListening = false,
-                        liveTranscript = transcript,
-                        pendingParsed = null,
-                        errorMessage = result.reason
-                    )
-                }
-            }
-        }
-    }
+        val trimmed = transcript.trim()
+        if (trimmed.isBlank()) return
+        val apiKey = _geminiApiKey.value.trim()
 
-    private fun startActivityImmediately(cmd: ParseResult.StartActivity) {
         viewModelScope.launch {
-            runCatching {
-                val outcome = app.categorizer.categorizeAndPersist(cmd.activityPhrase)
-                dao.insertEntry(
-                    TimeEntryEntity(
-                        nodeId = outcome.leafNode.id,
-                        rawTranscript = cmd.rawTranscript,
-                        startEpochMs = cmd.startEpochMs,
-                        endEpochMs = null,
-                        zoneId = cmd.zoneId,
-                        localeTag = cmd.localeTag
-                    )
+            _recordState.update {
+                it.copy(
+                    isListening = false,
+                    isProcessingLlm = true,
+                    liveTranscript = trimmed,
+                    errorMessage = null,
+                    statusMessage = null
                 )
-                logger.info(
-                    "Record",
-                    "Started active activity",
-                    mapOf(
-                        "branch" to outcome.parentNode.canonicalName,
-                        "leaf" to outcome.leafNode.canonicalName,
-                        "matchType" to outcome.matchType.name
-                    )
-                )
-                _recordState.update {
-                    it.copy(
-                        isListening = false,
-                        liveTranscript = "",
-                        manualInput = "",
-                        pendingParsed = null,
-                        lastSavedOutcome = outcome,
-                        statusMessage = "Started: ${outcome.parentNode.canonicalName} → ${outcome.leafNode.canonicalName}",
-                        errorMessage = null
-                    )
-                }
-            }.onFailure { ex ->
-                logger.error("Record", "Failed to start activity", ex)
-                _recordState.update { it.copy(isListening = false, errorMessage = "Start failed: ${ex.message}") }
             }
-        }
-    }
 
-    private fun endActivityFromVoice(cmd: ParseResult.EndActivity) {
-        viewModelScope.launch {
-            runCatching {
-                val actives = dao.getActiveEntries()
-                if (actives.isEmpty()) {
-                    logger.warn("Record", "END voice command received with no active session", mapOf("raw" to cmd.rawTranscript))
+            val actives = dao.getActiveEntries()
+            val nodes = dao.getAllNodes()
+            val zone = ZoneId.systemDefault()
+            val locale = Locale.getDefault()
+
+            val result = app.semanticEngine.interpretUtterance(
+                apiKey = apiKey,
+                transcript = trimmed,
+                activeEntries = actives,
+                existingNodes = nodes,
+                now = ZonedDateTime.now(zone),
+                zoneId = zone,
+                locale = locale
+            )
+
+            result.fold(
+                onSuccess = { interp ->
+                    when (interp.intent) {
+                        VoiceIntent.START -> handleStartIntent(trimmed, interp, zone, locale)
+                        VoiceIntent.END -> handleEndIntent(trimmed, interp, actives, nodes)
+                        VoiceIntent.COMPLETE_RANGE -> {
+                            _recordState.update {
+                                it.copy(
+                                    isProcessingLlm = false,
+                                    pendingRange = trimmed to interp,
+                                    statusMessage = interp.reasoning
+                                )
+                            }
+                        }
+                    }
+                },
+                onFailure = { ex ->
                     _recordState.update {
                         it.copy(
-                            isListening = false,
-                            liveTranscript = "",
-                            manualInput = "",
-                            errorMessage = "No active activity running to end. Start one first (e.g. \"Feeding baby\")."
+                            isProcessingLlm = false,
+                            errorMessage = ex.message ?: "AI interpretation failed."
                         )
                     }
-                    return@launch
                 }
+            )
+        }
+    }
 
-                val nodesById = dao.getAllNodes().associateBy { it.id }
-                val target = if (cmd.activityPhrase != null) {
-                    val needle = cmd.activityPhrase.lowercase(Locale.ROOT)
-                    actives.maxByOrNull { entry ->
-                        val node = nodesById[entry.nodeId] ?: return@maxByOrNull 0.0
-                        val candidates = listOf(node.canonicalName) + node.aliases.split(",")
-                        val semanticScore = candidates.maxOf { app.categorizer.semanticPhraseSimilarity(needle, it) }
-                        val substrBoost = if (node.canonicalName.lowercase(Locale.ROOT).contains(needle) ||
-                            node.aliases.lowercase(Locale.ROOT).contains(needle)
-                        ) 0.5 else 0.0
-                        semanticScore + substrBoost
-                    }?.takeIf { entry ->
-                        val node = nodesById[entry.nodeId] ?: return@takeIf false
-                        val candidates = listOf(node.canonicalName) + node.aliases.split(",")
-                        candidates.any { app.categorizer.semanticPhraseSimilarity(needle, it) >= 0.4 } ||
-                            node.canonicalName.lowercase(Locale.ROOT).contains(needle) ||
-                            node.aliases.lowercase(Locale.ROOT).contains(needle)
-                    } ?: actives.first()
-                } else {
-                    actives.first()
-                }
-
-                val safeEndMs = cmd.endEpochMs.coerceAtLeast(target.startEpochMs + 60_000L)
-                val combinedTranscript = "${target.rawTranscript} | End: ${cmd.rawTranscript}"
-                dao.completeEntry(target.id, safeEndMs, combinedTranscript)
-                val leafName = nodesById[target.nodeId]?.canonicalName ?: "Activity"
-                val mins = (safeEndMs - target.startEpochMs) / 60_000L
-                logger.info(
-                    "Record",
-                    "Completed active activity via voice",
-                    mapOf("entryId" to target.id, "activity" to leafName, "minutes" to mins)
+    private suspend fun handleStartIntent(
+        rawTranscript: String,
+        interp: LlmInterpretation,
+        zone: ZoneId,
+        locale: Locale
+    ) {
+        runCatching {
+            val outcome = app.semanticEngine.persistTreeDecision(interp, interp.activityPhrase)
+            dao.insertEntry(
+                TimeEntryEntity(
+                    nodeId = outcome.leafNode.id,
+                    rawTranscript = rawTranscript,
+                    startEpochMs = interp.startEpochMs,
+                    endEpochMs = null,
+                    zoneId = zone.id,
+                    localeTag = locale.toLanguageTag()
                 )
-                _recordState.update {
-                    it.copy(
-                        isListening = false,
-                        liveTranscript = "",
-                        manualInput = "",
-                        pendingParsed = null,
-                        statusMessage = "Ended $leafName (${TimeWindowAnalytics.formatDuration(mins)})",
-                        errorMessage = null
-                    )
-                }
-            }.onFailure { ex ->
-                logger.error("Record", "Failed to end active activity", ex)
-                _recordState.update { it.copy(isListening = false, errorMessage = "End failed: ${ex.message}") }
+            )
+            logger.info(
+                "Record",
+                "Started active activity via LLM",
+                mapOf(
+                    "branch" to outcome.parentNode.canonicalName,
+                    "leaf" to outcome.leafNode.canonicalName,
+                    "action" to outcome.action.name
+                )
+            )
+            _recordState.update {
+                it.copy(
+                    isProcessingLlm = false,
+                    liveTranscript = "",
+                    manualInput = "",
+                    pendingRange = null,
+                    lastSavedOutcome = outcome,
+                    statusMessage = "Started: ${outcome.parentNode.canonicalName} → ${outcome.leafNode.canonicalName}",
+                    errorMessage = null
+                )
             }
+        }.onFailure { ex ->
+            logger.error("Record", "Failed to persist START activity", ex)
+            _recordState.update { it.copy(isProcessingLlm = false, errorMessage = "Start failed: ${ex.message}") }
+        }
+    }
+
+    private suspend fun handleEndIntent(
+        rawTranscript: String,
+        interp: LlmInterpretation,
+        actives: List<TimeEntryEntity>,
+        nodes: List<ActivityNodeEntity>
+    ) {
+        if (actives.isEmpty()) {
+            logger.warn("Record", "END intent received with no active session", mapOf("raw" to rawTranscript))
+            _recordState.update {
+                it.copy(
+                    isProcessingLlm = false,
+                    liveTranscript = "",
+                    manualInput = "",
+                    errorMessage = "No active activity running to end. Start an activity first."
+                )
+            }
+            return
+        }
+
+        val target = interp.matchedActiveEntryId?.let { id -> actives.firstOrNull { it.id == id } }
+            ?: actives.first()
+        val endMs = (interp.endEpochMs ?: System.currentTimeMillis()).coerceAtLeast(target.startEpochMs + 60_000L)
+        val combinedTranscript = "${target.rawTranscript} | End: $rawTranscript"
+
+        dao.completeEntry(target.id, endMs, combinedTranscript)
+        val leafName = nodes.firstOrNull { it.id == target.nodeId }?.canonicalName ?: "Activity"
+        val mins = (endMs - target.startEpochMs) / 60_000L
+        logger.info("Record", "Completed active activity via LLM", mapOf("entryId" to target.id, "activity" to leafName, "minutes" to mins))
+        _recordState.update {
+            it.copy(
+                isProcessingLlm = false,
+                liveTranscript = "",
+                manualInput = "",
+                pendingRange = null,
+                statusMessage = "Ended $leafName (${TimeWindowAnalytics.formatDuration(mins)})",
+                errorMessage = null
+            )
         }
     }
 
@@ -325,7 +327,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 val endMs = System.currentTimeMillis().coerceAtLeast(target.startEpochMs + 60_000L)
                 dao.completeEntry(entryId, endMs, target.rawTranscript)
                 val mins = (endMs - target.startEpochMs) / 60_000L
-                logger.info("Record", "Completed active activity via End Now button", mapOf("entryId" to entryId, "minutes" to mins))
+                logger.info("Record", "Completed active activity via End button", mapOf("entryId" to entryId, "minutes" to mins))
                 _recordState.update {
                     it.copy(statusMessage = "Completed activity (${TimeWindowAnalytics.formatDuration(mins)})", errorMessage = null)
                 }
@@ -335,33 +337,26 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun savePendingActivity() {
-        val pending = _recordState.value.pendingParsed ?: return
+    fun savePendingRange() {
+        val (rawTranscript, interp) = _recordState.value.pendingRange ?: return
         viewModelScope.launch {
             runCatching {
-                val outcome = app.categorizer.categorizeAndPersist(pending.activityPhrase)
+                val outcome = app.semanticEngine.persistTreeDecision(interp, interp.activityPhrase)
+                val endMs = (interp.endEpochMs ?: System.currentTimeMillis()).coerceAtLeast(interp.startEpochMs + 60_000L)
                 dao.insertEntry(
                     TimeEntryEntity(
                         nodeId = outcome.leafNode.id,
-                        rawTranscript = pending.rawTranscript,
-                        startEpochMs = pending.startEpochMs,
-                        endEpochMs = pending.endEpochMs,
-                        zoneId = pending.zoneId,
-                        localeTag = pending.localeTag
+                        rawTranscript = rawTranscript,
+                        startEpochMs = interp.startEpochMs,
+                        endEpochMs = endMs,
+                        zoneId = ZoneId.systemDefault().id,
+                        localeTag = Locale.getDefault().toLanguageTag()
                     )
                 )
-                logger.info(
-                    "Record",
-                    "Saved time entry",
-                    mapOf(
-                        "branch" to outcome.parentNode.canonicalName,
-                        "leaf" to outcome.leafNode.canonicalName,
-                        "matchType" to outcome.matchType.name
-                    )
-                )
+                logger.info("Record", "Saved completed range via LLM", mapOf("leaf" to outcome.leafNode.canonicalName))
                 _recordState.update {
                     it.copy(
-                        pendingParsed = null,
+                        pendingRange = null,
                         liveTranscript = "",
                         manualInput = "",
                         lastSavedOutcome = outcome,
@@ -370,14 +365,14 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
             }.onFailure { ex ->
-                logger.error("Record", "Failed to save time entry", ex)
+                logger.error("Record", "Failed to save range entry", ex)
                 _recordState.update { it.copy(errorMessage = "Save failed: ${ex.message}") }
             }
         }
     }
 
     fun dismissPending() {
-        _recordState.update { it.copy(pendingParsed = null, errorMessage = null) }
+        _recordState.update { it.copy(pendingRange = null, errorMessage = null) }
     }
 
     fun deleteEntry(entryId: Long) {
@@ -436,7 +431,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     fun saveGeminiApiKey(key: String) {
         prefs.edit().putString("gemini_api_key", key.trim()).apply()
         _geminiApiKey.value = key.trim()
-        logger.info("Settings", "Updated Gemini API key preference", mapOf("configured" to key.isNotBlank()))
+        logger.info("Settings", "Updated Gemini API key", mapOf("configured" to key.isNotBlank()))
     }
 
     fun setLogFilter(level: String, query: String) {
@@ -452,34 +447,34 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             val today = LocalDate.now()
             val zone = ZoneId.systemDefault()
             val localeTag = Locale.getDefault().toLanguageTag()
-            val samples = listOf(
-                Triple("Feeding baby from 7:30 AM to 8:00 AM", 7 to 30, 8 to 0),
-                Triple("Deep work coding from 9:00 AM to 11:00 AM", 9 to 0, 11 to 0),
-                Triple("Baby eating from 12:15 PM to 12:45 PM", 12 to 15, 12 to 45),
-                Triple("Cuddling baby to sleep from 1:00 PM to 1:35 PM", 13 to 0, 13 to 35),
-                Triple("Team standup meeting from 2:00 PM to 2:10 PM", 14 to 0, 14 to 10),
-                Triple("Quick email triage from 3:00 PM to 3:10 PM", 15 to 0, 15 to 10),
-                Triple("Evening walk from 5:30 PM to 6:05 PM", 17 to 30, 18 to 5),
-                Triple("Cuddling baby to sleep from 10:30 PM to 11:00 PM", 22 to 30, 23 to 0)
+
+            val parentBabyId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Baby Sitting", colorHex = 0xFFEC4899))
+            val leafFeedId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Feeding Baby", aliases = "feeding baby,baby eating", colorHex = 0xFFEC4899))
+            val leafPlayId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Ball Pit Play", aliases = "play in 波波池 with my son,ball pit with my boy", colorHex = 0xFFEC4899))
+            val leafCuddleId = dao.insertNode(ActivityNodeEntity(parentId = parentBabyId, canonicalName = "Cuddling Baby to Sleep", aliases = "cuddling baby to sleep", colorHex = 0xFFEC4899))
+
+            val parentWorkId = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Work", colorHex = 0xFF3B82F6))
+            val leafCodeId = dao.insertNode(ActivityNodeEntity(parentId = parentWorkId, canonicalName = "Deep Work Coding", aliases = "deep work coding", colorHex = 0xFF3B82F6))
+
+            fun addEntry(nodeId: Long, raw: String, h1: Int, m1: Int, h2: Int, m2: Int) = TimeEntryEntity(
+                nodeId = nodeId,
+                rawTranscript = raw,
+                startEpochMs = today.atTime(h1, m1).atZone(zone).toInstant().toEpochMilli(),
+                endEpochMs = today.atTime(h2, m2).atZone(zone).toInstant().toEpochMilli(),
+                zoneId = zone.id,
+                localeTag = localeTag
             )
-            for ((transcript, startHm, endHm) in samples) {
-                val parsed = app.voiceParser.parse(transcript, today.atTime(12, 0).atZone(zone), zone)
-                if (parsed is ParseResult.Success) {
-                    val outcome = app.categorizer.categorizeAndPersist(parsed.parsed.activityPhrase)
-                    dao.insertEntry(
-                        TimeEntryEntity(
-                            nodeId = outcome.leafNode.id,
-                            rawTranscript = transcript,
-                            startEpochMs = today.atTime(startHm.first, startHm.second).atZone(zone).toInstant().toEpochMilli(),
-                            endEpochMs = today.atTime(endHm.first, endHm.second).atZone(zone).toInstant().toEpochMilli(),
-                            zoneId = zone.id,
-                            localeTag = localeTag
-                        )
-                    )
-                }
-            }
-            logger.info("Demo", "Seeded sample activities for today", mapOf("count" to samples.size))
-            _recordState.update { it.copy(statusMessage = "Loaded sample day (note how \"Baby eating\" merged with \"Feeding Baby\"!)") }
+
+            listOf(
+                addEntry(leafFeedId, "Feeding baby | End: Done", 7, 30, 8, 0),
+                addEntry(leafCodeId, "Deep work coding | End: Stop", 9, 0, 11, 0),
+                addEntry(leafFeedId, "Baby eating | End: Finished", 12, 15, 12, 45),
+                addEntry(leafPlayId, "Play in 波波池 with my son | End: Done", 15, 0, 16, 0),
+                addEntry(leafCuddleId, "Cuddling baby to sleep | End: Done", 22, 30, 23, 0)
+            ).forEach { dao.insertEntry(it) }
+
+            logger.info("Demo", "Loaded sample day activities", mapOf("count" to 5))
+            _recordState.update { it.copy(statusMessage = "Loaded sample day (including \"play in 波波池 with my son\" under Baby Sitting → Ball Pit Play).") }
         }
     }
 
