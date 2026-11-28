@@ -229,6 +229,10 @@ class ActivityTreeCategorizer(
         return CategorizationOutcome(newParent, newLeaf, MatchType.NEW_BRANCH_AND_LEAF)
     }
 
+    fun semanticPhraseSimilarity(phraseA: String, phraseB: String): Double {
+        return jaccardSimilarity(extractConcepts(phraseA), extractConcepts(phraseB))
+    }
+
     internal fun extractConcepts(phrase: String): Set<String> {
         val tokens = normalizePhrase(phrase)
             .split(" ")

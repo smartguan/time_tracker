@@ -57,8 +57,12 @@ class RecommendationEngine(
             Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).toLocalDate()
         }.distinct().size
 
-        val topSlice = analytics.categorySlices.firstOrNull()
-        val healthMinutes = analytics.categorySlices
+        val trackedSlices = analytics.categorySlices.filter { it.rootNodeId != TimeWindowAnalytics.UNTRACKED_NODE_ID }
+        val topSlice = trackedSlices.firstOrNull()
+        val topTrackedPct = if (analytics.totalMinutes > 0 && topSlice != null) {
+            ((topSlice.totalMinutes.toFloat() / analytics.totalMinutes.toFloat()) * 100f).toInt()
+        } else 0
+        val healthMinutes = trackedSlices
             .filter { it.name.contains("Health", ignoreCase = true) || it.name.contains("Fitness", ignoreCase = true) }
             .sumOf { it.totalMinutes }
 
@@ -69,7 +73,7 @@ class RecommendationEngine(
             longUnbrokenSessionsCount = longUnbroken,
             lateNightSessionsCount = lateNight,
             topCategoryName = topSlice?.name ?: "None",
-            topCategoryPercent = ((topSlice?.percentage ?: 0f) * 100).toInt(),
+            topCategoryPercent = topTrackedPct,
             activeDaysCount = activeDays,
             healthMinutes = healthMinutes
         )

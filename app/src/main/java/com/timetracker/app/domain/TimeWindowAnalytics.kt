@@ -58,6 +58,8 @@ data class TreeBranchSummary(
 
 data class WindowAnalytics(
     val totalMinutes: Long,
+    val windowTotalMinutes: Long,
+    val untrackedMinutes: Long,
     val sessionCount: Int,
     val avgSessionMinutes: Long,
     val topCategoryName: String,
@@ -68,6 +70,9 @@ data class WindowAnalytics(
 )
 
 object TimeWindowAnalytics {
+
+    const val UNTRACKED_NODE_ID = -1L
+    const val UNTRACKED_COLOR_HEX = 0xFFCBD5E1L
 
     fun computeRange(
         preset: TimeWindowPreset,
@@ -104,7 +109,8 @@ object TimeWindowAnalytics {
         entries: List<TimeEntryEntity>,
         nodes: List<ActivityNodeEntity>,
         preset: TimeWindowPreset,
-        zoneId: ZoneId
+        zoneId: ZoneId,
+        windowTotalMinutes: Long = defaultWindowMinutes(preset)
     ): WindowAnalytics {
         val nodeById = nodes.associateBy { it.id }
 
@@ -119,6 +125,8 @@ object TimeWindowAnalytics {
         }
 
         val totalMinutes = entries.sumOf { it.durationMinutes }
+        val effectiveWindowMins = windowTotalMinutes.coerceAtLeast(totalMinutes).coerceAtLeast(1L)
+        val untrackedMins = (effectiveWindowMins - totalMinutes).coerceAtLeast(0L)
         val sessionCount = entries.size
         val avgSession = if (sessionCount > 0) totalMinutes / sessionCount else 0L
 
@@ -133,7 +141,7 @@ object TimeWindowAnalytics {
         val treeBranches = byRoot.entries.mapNotNull { (rootId, rootEntries) ->
             val rootNode = nodeById[rootId] ?: return@mapNotNull null
             val branchMinutes = rootEntries.sumOf { it.durationMinutes }
-            val pct = if (totalMinutes > 0) branchMinutes.toFloat() / totalMinutes.toFloat() else 0f
+            val pctOfWindow = branchMinutes.toFloat() / effectiveWindowMins.toFloat()
 
             val leafSummaries = rootEntries.groupBy { it.nodeId }.mapNotNull { (leafId, leafEntries) ->
                 val leafNode = nodeById[leafId] ?: return@mapNotNull null
@@ -151,12 +159,12 @@ object TimeWindowAnalytics {
                 name = rootNode.canonicalName,
                 colorHex = rootNode.colorHex,
                 totalMinutes = branchMinutes,
-                percentage = pct,
+                percentage = pctOfWindow,
                 leaves = leafSummaries
             )
         }.sortedByDescending { it.totalMinutes }
 
-        val slices = treeBranches.map {
+        val trackedSlices = treeBranches.map {
             CategorySlice(
                 rootNodeId = it.rootNodeId,
                 name = it.name,
@@ -164,6 +172,18 @@ object TimeWindowAnalytics {
                 totalMinutes = it.totalMinutes,
                 percentage = it.percentage
             )
+        }
+
+        val slices = if (untrackedMins > 0L) {
+            trackedSlices + CategorySlice(
+                rootNodeId = UNTRACKED_NODE_ID,
+                name = "Untracked",
+                colorHex = UNTRACKED_COLOR_HEX,
+                totalMinutes = untrackedMins,
+                percentage = untrackedMins.toFloat() / effectiveWindowMins.toFloat()
+            )
+        } else {
+            trackedSlices
         }
 
         val barBuckets = buildBarBuckets(entries, preset, zoneId)
@@ -189,6 +209,8 @@ object TimeWindowAnalytics {
 
         return WindowAnalytics(
             totalMinutes = totalMinutes,
+            windowTotalMinutes = effectiveWindowMins,
+            untrackedMinutes = untrackedMins,
             sessionCount = sessionCount,
             avgSessionMinutes = avgSession,
             topCategoryName = treeBranches.firstOrNull()?.name ?: "None",
@@ -197,6 +219,14 @@ object TimeWindowAnalytics {
             timelineBlocks = timelineBlocks,
             treeBranches = treeBranches
         )
+    }
+
+    private fun defaultWindowMinutes(preset: TimeWindowPreset): Long = when (preset) {
+        TimeWindowPreset.DAILY -> 24L * 60L
+        TimeWindowPreset.WEEKLY -> 7L * 24L * 60L
+        TimeWindowPreset.MONTHLY -> 30L * 24L * 60L
+        TimeWindowPreset.YEARLY -> 365L * 24L * 60L
+        TimeWindowPreset.CUSTOM -> 24L * 60L
     }
 
     private fun buildBarBuckets(

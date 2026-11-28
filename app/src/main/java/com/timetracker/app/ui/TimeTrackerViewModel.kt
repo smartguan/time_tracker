@@ -48,6 +48,8 @@ data class ObserveUiState(
     val customEnd: LocalDate = LocalDate.now(),
     val analytics: WindowAnalytics = WindowAnalytics(
         totalMinutes = 0,
+        windowTotalMinutes = 24L * 60L,
+        untrackedMinutes = 24L * 60L,
         sessionCount = 0,
         avgSessionMinutes = 0,
         topCategoryName = "None",
@@ -125,7 +127,16 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         windowEntriesFlow,
         allNodes
     ) { cfg, entries, nodes ->
-        val analytics = TimeWindowAnalytics.analyze(entries, nodes, cfg.preset, ZoneId.systemDefault())
+        val zone = ZoneId.systemDefault()
+        val (fromMs, toMs) = TimeWindowAnalytics.computeRange(
+            preset = cfg.preset,
+            anchorDate = cfg.anchorDate,
+            customStart = cfg.customStart,
+            customEnd = cfg.customEnd,
+            zoneId = zone
+        )
+        val windowMinutes = ((toMs - fromMs) / 60_000L).coerceAtLeast(1L)
+        val analytics = TimeWindowAnalytics.analyze(entries, nodes, cfg.preset, zone, windowMinutes)
         ObserveUiState(
             preset = cfg.preset,
             anchorDate = cfg.anchorDate,
@@ -261,12 +272,20 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 val nodesById = dao.getAllNodes().associateBy { it.id }
                 val target = if (cmd.activityPhrase != null) {
                     val needle = cmd.activityPhrase.lowercase(Locale.ROOT)
-                    actives.firstOrNull { entry ->
-                        val node = nodesById[entry.nodeId]
-                        node != null && (
+                    actives.maxByOrNull { entry ->
+                        val node = nodesById[entry.nodeId] ?: return@maxByOrNull 0.0
+                        val candidates = listOf(node.canonicalName) + node.aliases.split(",")
+                        val semanticScore = candidates.maxOf { app.categorizer.semanticPhraseSimilarity(needle, it) }
+                        val substrBoost = if (node.canonicalName.lowercase(Locale.ROOT).contains(needle) ||
+                            node.aliases.lowercase(Locale.ROOT).contains(needle)
+                        ) 0.5 else 0.0
+                        semanticScore + substrBoost
+                    }?.takeIf { entry ->
+                        val node = nodesById[entry.nodeId] ?: return@takeIf false
+                        val candidates = listOf(node.canonicalName) + node.aliases.split(",")
+                        candidates.any { app.categorizer.semanticPhraseSimilarity(needle, it) >= 0.4 } ||
                             node.canonicalName.lowercase(Locale.ROOT).contains(needle) ||
-                                node.aliases.lowercase(Locale.ROOT).contains(needle)
-                            )
+                            node.aliases.lowercase(Locale.ROOT).contains(needle)
                     } ?: actives.first()
                 } else {
                     actives.first()

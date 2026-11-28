@@ -25,18 +25,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,9 +71,13 @@ import com.timetracker.app.domain.TimeWindowPreset
 import com.timetracker.app.domain.TimelineBlock
 import com.timetracker.app.domain.TreeBranchSummary
 import com.timetracker.app.ui.ObserveUiState
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ObserveScreen(
     state: ObserveUiState,
@@ -75,14 +86,63 @@ fun ObserveScreen(
     onSetCustomRange: (LocalDate, LocalDate) -> Unit
 ) {
     val expandedBranches = remember { mutableStateMapOf<Long, Boolean>() }
+    var pickingStartDate by remember { mutableStateOf(false) }
+    var pickingEndDate by remember { mutableStateOf(false) }
     val analytics = state.analytics
+    val shortDateFmt = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()) }
 
     val windowTitle = when (state.preset) {
         TimeWindowPreset.DAILY -> state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
         TimeWindowPreset.WEEKLY -> "Week of ${state.anchorDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
         TimeWindowPreset.MONTHLY -> state.anchorDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
         TimeWindowPreset.YEARLY -> state.anchorDate.year.toString()
-        TimeWindowPreset.CUSTOM -> "${state.customStart} → ${state.customEnd}"
+        TimeWindowPreset.CUSTOM -> "${state.customStart.format(shortDateFmt)} → ${state.customEnd.format(shortDateFmt)}"
+    }
+
+    if (pickingStartDate) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = state.customStart.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingStartDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { millis ->
+                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        onSetCustomRange(picked, maxOf(picked, state.customEnd))
+                    }
+                    pickingStartDate = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingStartDate = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    if (pickingEndDate) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = state.customEnd.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingEndDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { millis ->
+                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        onSetCustomRange(minOf(state.customStart, picked), picked)
+                    }
+                    pickingEndDate = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingEndDate = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
     }
 
     LazyColumn(
@@ -103,13 +163,60 @@ fun ObserveScreen(
                         selected = state.preset == preset,
                         onClick = {
                             if (preset == TimeWindowPreset.CUSTOM) {
-                                onSetCustomRange(LocalDate.now().minusDays(6), LocalDate.now())
+                                onSetCustomRange(state.customStart, state.customEnd)
                             } else {
                                 onSelectPreset(preset)
                             }
                         },
                         label = { Text(preset.label) }
                     )
+                }
+            }
+        }
+
+        // Custom Time Window Picker Controls
+        if (state.preset == TimeWindowPreset.CUSTOM) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { pickingStartDate = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("From: ${state.customStart.format(shortDateFmt)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { pickingEndDate = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("To: ${state.customEnd.format(shortDateFmt)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Last 3d" to 2L, "Last 7d" to 6L, "Last 30d" to 29L).forEach { (label, daysBack) ->
+                                FilterChip(
+                                    selected = state.customStart == LocalDate.now().minusDays(daysBack) && state.customEnd == LocalDate.now(),
+                                    onClick = { onSetCustomRange(LocalDate.now().minusDays(daysBack), LocalDate.now()) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -145,19 +252,20 @@ fun ObserveScreen(
 
         // High-Level Summary KPI Cards
         item {
+            val trackedPct = ((analytics.totalMinutes.toFloat() / analytics.windowTotalMinutes.toFloat()) * 100f)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 KpiCard(
-                    label = "Total Time",
-                    value = TimeWindowAnalytics.formatDuration(analytics.totalMinutes),
-                    modifier = Modifier.weight(1f)
+                    label = "Tracked (${String.format(Locale.ROOT, "%.1f%%", trackedPct)})",
+                    value = "${TimeWindowAnalytics.formatDuration(analytics.totalMinutes)} / ${TimeWindowAnalytics.formatDuration(analytics.windowTotalMinutes)}",
+                    modifier = Modifier.weight(1.2f)
                 )
                 KpiCard(
                     label = "Sessions",
                     value = analytics.sessionCount.toString(),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.75f)
                 )
                 KpiCard(
                     label = "Top Branch",
@@ -190,14 +298,15 @@ fun ObserveScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Category Distribution",
+                            text = "Category Distribution (% of ${TimeWindowAnalytics.formatDuration(analytics.windowTotalMinutes)})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(14.dp))
                         AnimatedDonutChart(
                             slices = analytics.categorySlices,
-                            totalLabel = TimeWindowAnalytics.formatDuration(analytics.totalMinutes)
+                            totalLabel = TimeWindowAnalytics.formatDuration(analytics.totalMinutes),
+                            subLabel = "of ${TimeWindowAnalytics.formatDuration(analytics.windowTotalMinutes)}"
                         )
                     }
                 }
@@ -290,7 +399,7 @@ private fun KpiCard(label: String, value: String, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String) {
+private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String, subLabel: String) {
     var played by remember { mutableStateOf(false) }
     LaunchedEffect(slices) { played = true }
     val sweepProgress by animateFloatAsState(
@@ -324,7 +433,7 @@ private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String) 
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(totalLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(16.dp))
@@ -348,8 +457,8 @@ private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String) 
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${(slice.percentage * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "${TimeWindowAnalytics.formatDuration(slice.totalMinutes)} (${String.format(Locale.ROOT, "%.1f%%", slice.percentage * 100f)})",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

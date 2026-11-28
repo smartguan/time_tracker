@@ -12,3 +12,5 @@ These principles apply to **all development iterations** of the `time_tracker` A
 4. **Local-First & Lightweight (Samsung S26 Target):**
    - Store all user time entries, dynamic activity tree nodes, and structured logs locally in SQLite (Room).
    - Keep binary size, memory footprint, and startup time minimal.
+5. **Document Every Iteration Spec:**
+   - Record the spec and changes for each development iteration as a Markdown file inside `iterations/` (e.g., `iterations/iteration-01-mvp.md`, `iterations/iteration-02-...md`).

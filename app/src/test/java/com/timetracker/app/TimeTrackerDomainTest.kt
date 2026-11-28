@@ -137,11 +137,18 @@ class TimeTrackerDomainTest {
             entry(3, 3, 22, 30, 23, 0)  // 30m late-night cuddling
         )
 
-        val analytics = TimeWindowAnalytics.analyze(entries, nodes, TimeWindowPreset.DAILY, testZone)
+        val analytics = TimeWindowAnalytics.analyze(entries, nodes, TimeWindowPreset.DAILY, testZone, 24L * 60L)
         assertEquals(180L, analytics.totalMinutes)
+        assertEquals(1440L, analytics.windowTotalMinutes)
+        assertEquals(1260L, analytics.untrackedMinutes)
         assertEquals(3, analytics.sessionCount)
         assertEquals("Work", analytics.topCategoryName)
         assertEquals(2, analytics.treeBranches.size)
+        // Slices include 2 tracked branches + 1 Untracked slice
+        assertEquals(3, analytics.categorySlices.size)
+        val untrackedSlice = analytics.categorySlices.first { it.rootNodeId == TimeWindowAnalytics.UNTRACKED_NODE_ID }
+        assertEquals(1260L, untrackedSlice.totalMinutes)
+        assertEquals(1260f / 1440f, untrackedSlice.percentage, 0.001f)
 
         val recommender = RecommendationEngine()
         val snap = recommender.buildFactualSnapshot(entries, nodes, testZone)
