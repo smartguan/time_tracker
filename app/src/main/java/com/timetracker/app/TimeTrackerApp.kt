@@ -20,7 +20,7 @@ class TimeTrackerApp : Application() {
         super.onCreate()
         database = AppDatabase.getInstance(this)
         logger = AppLogger(database.dao())
-        semanticEngine = LlmSemanticEngine(database.dao(), logger = logger)
+        semanticEngine = LlmSemanticEngine(database.dao(), com.timetracker.app.domain.HybridLlmTransport(logger), logger)
         recommendationEngine = RecommendationEngine(logger)
         logger.info("App", "Application started", mapOf("version" to BuildConfig.VERSION_NAME))
     }

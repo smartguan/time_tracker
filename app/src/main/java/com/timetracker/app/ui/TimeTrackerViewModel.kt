@@ -8,6 +8,7 @@ import com.timetracker.app.TimeTrackerApp
 import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.AppLogEntity
 import com.timetracker.app.data.local.TimeEntryEntity
+import com.timetracker.app.domain.AiEngineMode
 import com.timetracker.app.domain.CategorizationOutcome
 import com.timetracker.app.domain.FactualSnapshot
 import com.timetracker.app.domain.LlmInterpretation
@@ -94,6 +95,12 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     private val _geminiApiKey = MutableStateFlow(prefs.getString("gemini_api_key", "") ?: "")
     val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
 
+    private val _aiEngineMode = MutableStateFlow(
+        runCatching { AiEngineMode.valueOf(prefs.getString("ai_engine_mode", AiEngineMode.ON_DEVICE_NANO.name)!!) }
+            .getOrDefault(AiEngineMode.ON_DEVICE_NANO)
+    )
+    val aiEngineMode: StateFlow<AiEngineMode> = _aiEngineMode.asStateFlow()
+
     private val _aiRecommendations = MutableStateFlow<Triple<List<RecommendationItem>, Boolean, String?>>(
         Triple(emptyList(), false, null)
     )
@@ -177,10 +184,17 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         _recordState.update { it.copy(manualInput = text, errorMessage = null) }
     }
 
+    fun setAiEngineMode(mode: AiEngineMode) {
+        prefs.edit().putString("ai_engine_mode", mode.name).apply()
+        _aiEngineMode.value = mode
+        logger.info("Settings", "Switched AI engine mode", mapOf("mode" to mode.name))
+    }
+
     fun parseTranscript(transcript: String) {
         val trimmed = transcript.trim()
         if (trimmed.isBlank()) return
         val apiKey = _geminiApiKey.value.trim()
+        val mode = _aiEngineMode.value
 
         viewModelScope.launch {
             _recordState.update {
@@ -199,6 +213,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             val locale = Locale.getDefault()
 
             val result = app.semanticEngine.interpretUtterance(
+                mode = mode,
                 apiKey = apiKey,
                 transcript = trimmed,
                 activeEntries = actives,

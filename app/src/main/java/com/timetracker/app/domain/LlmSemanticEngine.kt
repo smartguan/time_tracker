@@ -1,11 +1,15 @@
 package com.timetracker.app.domain
 
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.Generation
 import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.data.local.TimeTrackerDao
 import com.timetracker.app.logging.NoOpLogger
 import com.timetracker.app.logging.TelemetryLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,12 +52,61 @@ data class CategorizationOutcome(
     val action: TreeAction
 )
 
-interface LlmTransport {
-    suspend fun generateJson(apiKey: String, prompt: String): String
+enum class AiEngineMode(val label: String) {
+    ON_DEVICE_NANO("On-Device Gemini Nano"),
+    CLOUD_FLASH_LITE("Cloud Gemini 2.5 Flash-Lite")
 }
 
+interface LlmTransport {
+    suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String
+}
+
+/**
+ * Primary zero-API-key on-device transport using Gemini Nano via Android AICore (ML Kit GenAI Prompt API).
+ * Runs natively on Samsung Galaxy S26 with zero cost, zero sign-in, and full offline privacy.
+ */
+class OnDeviceGeminiNanoTransport(
+    private val logger: TelemetryLogger = NoOpLogger
+) : LlmTransport {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+        val model = Generation.getClient()
+        try {
+            when (val status = model.checkStatus()) {
+                FeatureStatus.AVAILABLE -> {
+                    logger.trace("GeminiNano", "On-device Gemini Nano is AVAILABLE")
+                }
+                FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> {
+                    logger.info("GeminiNano", "Downloading Gemini Nano via AICore...", mapOf("status" to status))
+                    model.download().collect { dlStatus ->
+                        logger.trace("GeminiNano", "Download status update", mapOf("state" to dlStatus::class.java.simpleName))
+                    }
+                }
+                else -> {
+                    throw IllegalStateException("On-device Gemini Nano is unavailable on this device (status=$status).")
+                }
+            }
+
+            val response = model.generateContent(prompt)
+            val text = response.candidates.firstOrNull()?.text.orEmpty()
+            if (text.isBlank()) {
+                throw IllegalStateException("Gemini Nano returned an empty response.")
+            }
+            logger.trace("GeminiNano", "On-device inference succeeded", mapOf("chars" to text.length))
+            extractJsonObject(text)
+        } finally {
+            runCatching { model.close() }
+        }
+    }
+}
+
+/**
+ * Cloud transport using the cheapest Gemini API model (gemini-2.5-flash-lite).
+ */
 class GeminiHttpTransport : LlmTransport {
-    override suspend fun generateJson(apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("Cloud mode selected, but no Gemini API key is set. Tap Settings → Get Free API Key.")
+        }
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$apiKey")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -83,28 +136,69 @@ class GeminiHttpTransport : LlmTransport {
         }
 
         val root = JSONObject(body)
-        root.getJSONArray("candidates")
+        val text = root.getJSONArray("candidates")
             .getJSONObject(0)
             .getJSONObject("content")
             .getJSONArray("parts")
             .getJSONObject(0)
             .getString("text")
-            .trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        extractJsonObject(text)
     }
 }
 
 /**
- * Pure LLM-powered semantic understanding & dynamic activity tree classification engine.
- * Handles multilingual/mixed-language inputs (e.g., "play in 波波池 with my son" <-> "ball pit with my boy"),
- * on-the-spot START/END matching against active sessions, and dynamic tree growth.
+ * Dual-mode transport respecting user preference:
+ * - ON_DEVICE_NANO (default): runs On-Device Gemini Nano (zero API key); falls back to Cloud only if Nano fails and an API key is saved.
+ * - CLOUD_FLASH_LITE: runs Cloud gemini-2.5-flash-lite directly.
+ */
+class HybridLlmTransport(
+    private val logger: TelemetryLogger = NoOpLogger,
+    private val onDevice: LlmTransport = OnDeviceGeminiNanoTransport(logger),
+    private val cloud: LlmTransport = GeminiHttpTransport()
+) : LlmTransport {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String {
+        if (mode == AiEngineMode.CLOUD_FLASH_LITE) {
+            return cloud.generateJson(mode, apiKey, prompt)
+        }
+
+        val onDeviceResult = runCatching { onDevice.generateJson(mode, apiKey, prompt) }
+        if (onDeviceResult.isSuccess) {
+            return onDeviceResult.getOrThrow()
+        }
+
+        val nanoErr = onDeviceResult.exceptionOrNull()
+        logger.warn("LlmTransport", "On-device Gemini Nano unavailable/failed", mapOf("error" to (nanoErr?.message ?: "unknown")))
+
+        if (apiKey.isNotBlank()) {
+            logger.info("LlmTransport", "Falling back to cloud gemini-2.5-flash-lite")
+            return cloud.generateJson(AiEngineMode.CLOUD_FLASH_LITE, apiKey, prompt)
+        }
+
+        throw IllegalStateException(
+            "On-device Gemini Nano is not ready (${nanoErr?.message ?: "AICore unavailable"}). " +
+                "Open Settings (top-right) to switch to Cloud Flash-Lite with a free key."
+        )
+    }
+}
+
+internal fun extractJsonObject(raw: String): String {
+    val cleaned = raw.trim()
+        .removePrefix("```json")
+        .removePrefix("```")
+        .removeSuffix("```")
+        .trim()
+    val start = cleaned.indexOf('{')
+    val end = cleaned.lastIndexOf('}')
+    return if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+}
+
+/**
+ * LLM-powered semantic understanding & dynamic activity tree classification engine.
+ * Runs on-device via Gemini Nano (no API key needed) on Samsung S26, with optional cloud fallback.
  */
 class LlmSemanticEngine(
     private val dao: TimeTrackerDao,
-    private val transport: LlmTransport = GeminiHttpTransport(),
+    private val transport: LlmTransport = HybridLlmTransport(),
     private val logger: TelemetryLogger = NoOpLogger
 ) {
     private val dynamicPalette = listOf(
@@ -113,6 +207,7 @@ class LlmSemanticEngine(
     )
 
     suspend fun interpretUtterance(
+        mode: AiEngineMode = AiEngineMode.ON_DEVICE_NANO,
         apiKey: String,
         transcript: String,
         activeEntries: List<TimeEntryEntity>,
@@ -125,10 +220,6 @@ class LlmSemanticEngine(
         if (cleaned.isBlank()) {
             logger.warn("LlmEngine", "Empty transcript submitted")
             return Result.failure(IllegalArgumentException("Please speak or enter an activity."))
-        }
-        if (apiKey.isBlank()) {
-            logger.warn("LlmEngine", "Missing Gemini API key")
-            return Result.failure(IllegalStateException("Gemini API key required. Tap the Settings icon (top-right) to add your key."))
         }
 
         val localizedNow = now.withZoneSameInstant(zoneId)
@@ -150,44 +241,31 @@ class LlmSemanticEngine(
         }
 
         val prompt = """
-            You are the semantic parser and activity-tree classifier for a personal Time Tracker mobile app.
-            The user may speak in ANY language or mixed languages (e.g., English + Chinese/Cantonese like "play in 波波池 with my son").
+            You are a semantic parser and activity-tree classifier for a personal Time Tracker app.
+            The user may speak in any language or mixed languages (e.g., "play in 波波池 with my son").
 
-            CURRENT TIME (user timezone): ${localizedNow} (ZoneId: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
-            CURRENT ACTIVE (IN-PROGRESS) SESSIONS: $activeJson
-            EXISTING ACTIVITY TREE: $treeJson
-
+            NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
+            ACTIVE SESSIONS: $activeJson
+            ACTIVITY TREE: $treeJson
             USER INPUT: "$cleaned"
 
-            RULES:
-            1. Determine "intent":
-               - "END": User is ending/stopping/finishing an active session (e.g., "done", "stop", "finished baby eating", "玩完波波池了"). Pick "matchedActiveEntryId" from CURRENT ACTIVE SESSIONS using semantic meaning (even if worded in another language). Set "endTimeIso" to the spoken time or current time.
-               - "COMPLETE_RANGE": User explicitly gave BOTH a start and end time, or an explicit completed duration (e.g., "feeding baby 9am to 9:30am" or "walked for 30 minutes"). Set both "startTimeIso" and "endTimeIso".
-               - "START": Default for on-the-spot activity recording when user starts an activity without an end time (e.g., "play in 波波池 with my son", "feeding baby", "started coding at 2:15pm"). Set "startTimeIso" to spoken time or current time, and "endTimeIso" to null.
-            2. Classify into EXISTING ACTIVITY TREE (for START or COMPLETE_RANGE):
-               - "MERGE_EXISTING_LEAF": If an existing leaf means the SAME activity in different words or another language (e.g., "baby eating" == "Feeding Baby", "play in 波波池 with my son" == "Ball Pit Play"), set "targetLeafId" to that leaf's id.
-               - "ADD_LEAF_TO_PARENT": If it's a new sub-activity that belongs under an existing parent branch (e.g., "cuddling baby to sleep" under "Baby Sitting" or "Parenting"), set "targetParentId" to that parent's id and provide a clean English/bilingual canonical "leafName".
-               - "CREATE_NEW_BRANCH": If no existing parent branch fits, provide a clean concise "parentName" and "leafName".
+            Rules:
+            1. intent:
+               - "END" if ending an active session (e.g. "done", "stop", "finished", "玩完波波池了"). Pick matchedActiveEntryId from ACTIVE SESSIONS.
+               - "COMPLETE_RANGE" if both start & end time or a completed duration are given.
+               - "START" otherwise (default for on-the-spot recording).
+            2. treeAction (for START or COMPLETE_RANGE):
+               - "MERGE_EXISTING_LEAF" if an existing leaf means the SAME activity in other words/language (set targetLeafId).
+               - "ADD_LEAF_TO_PARENT" if a new sub-activity fits an existing parent (set targetParentId + leafName).
+               - "CREATE_NEW_BRANCH" if no existing parent fits (provide concise parentName + leafName).
 
-            Return ONLY valid JSON with this exact schema:
-            {
-              "intent": "START" | "END" | "COMPLETE_RANGE",
-              "activityPhrase": "concise normalized description of the activity",
-              "startTimeIso": "ISO-8601 ZonedDateTime string with offset, e.g. 2026-11-28T14:15:00-08:00",
-              "endTimeIso": "ISO-8601 ZonedDateTime string or null",
-              "matchedActiveEntryId": number or null,
-              "treeAction": "MERGE_EXISTING_LEAF" | "ADD_LEAF_TO_PARENT" | "CREATE_NEW_BRANCH",
-              "targetLeafId": number or null,
-              "targetParentId": number or null,
-              "parentName": "Parent Category Name",
-              "leafName": "Canonical Activity Name",
-              "reasoning": "1-sentence explanation"
-            }
+            Reply with ONLY a single JSON object matching this exact schema:
+            {"intent":"START|END|COMPLETE_RANGE","activityPhrase":"...","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"MERGE_EXISTING_LEAF|ADD_LEAF_TO_PARENT|CREATE_NEW_BRANCH","targetLeafId":null,"targetParentId":null,"parentName":"Parent","leafName":"Leaf","reasoning":"short reason"}
         """.trimIndent()
 
         return runCatching {
-            val rawJson = transport.generateJson(apiKey, prompt)
-            val obj = JSONObject(rawJson)
+            val rawJson = transport.generateJson(mode, apiKey, prompt)
+            val obj = JSONObject(extractJsonObject(rawJson))
 
             val intent = runCatching { VoiceIntent.valueOf(obj.getString("intent").uppercase(Locale.ROOT)) }
                 .getOrDefault(VoiceIntent.START)
@@ -223,8 +301,7 @@ class LlmSemanticEngine(
                     "intent" to interpretation.intent.name,
                     "treeAction" to interpretation.treeAction.name,
                     "parent" to interpretation.parentName,
-                    "leaf" to interpretation.leafName,
-                    "reasoning" to interpretation.reasoning
+                    "leaf" to interpretation.leafName
                 )
             )
             interpretation
@@ -242,7 +319,6 @@ class LlmSemanticEngine(
         val leaves = existingNodes.filter { it.parentId != null }
         val normalizedAlias = rawPhrase.trim().lowercase(Locale.ROOT)
 
-        // 1. Merge into existing leaf if LLM selected a valid leaf ID
         if (interpretation.treeAction == TreeAction.MERGE_EXISTING_LEAF && interpretation.targetLeafId != null) {
             val existingLeaf = leaves.firstOrNull { it.id == interpretation.targetLeafId }
             if (existingLeaf != null) {
@@ -257,7 +333,6 @@ class LlmSemanticEngine(
             }
         }
 
-        // 2. Add new leaf under existing parent (by ID or case-insensitive name match)
         val matchedParent = interpretation.targetParentId?.let { pid -> roots.firstOrNull { it.id == pid } }
             ?: roots.firstOrNull { it.canonicalName.equals(interpretation.parentName, ignoreCase = true) }
 
@@ -281,7 +356,6 @@ class LlmSemanticEngine(
             return CategorizationOutcome(matchedParent, newLeaf, TreeAction.ADD_LEAF_TO_PARENT)
         }
 
-        // 3. Dynamically grow brand-new parent branch + leaf node
         val branchColor = dynamicPalette[roots.size % dynamicPalette.size]
         val newParentId = dao.insertNode(
             ActivityNodeEntity(

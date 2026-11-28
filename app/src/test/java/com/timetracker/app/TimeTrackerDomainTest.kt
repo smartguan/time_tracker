@@ -4,6 +4,7 @@ import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.AppLogEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.data.local.TimeTrackerDao
+import com.timetracker.app.domain.AiEngineMode
 import com.timetracker.app.domain.LlmSemanticEngine
 import com.timetracker.app.domain.LlmTransport
 import com.timetracker.app.domain.RecommendationEngine
@@ -47,7 +48,7 @@ class TimeTrackerDomainTest {
         """.trimIndent()
 
         val fakeTransport = object : LlmTransport {
-            override suspend fun generateJson(apiKey: String, prompt: String): String = cannedJson
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = cannedJson
         }
         val engine = LlmSemanticEngine(fakeDao, fakeTransport)
 

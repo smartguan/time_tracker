@@ -1,5 +1,7 @@
 package com.timetracker.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,11 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.timetracker.app.data.local.AppLogEntity
+import com.timetracker.app.domain.AiEngineMode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -42,13 +46,16 @@ fun LogsSettingsDialog(
     logs: List<AppLogEntity>,
     currentLevel: String,
     currentQuery: String,
+    aiEngineMode: AiEngineMode,
     geminiApiKey: String,
+    onSelectAiMode: (AiEngineMode) -> Unit,
     onFilterChanged: (String, String) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onClearLogs: () -> Unit,
     onSeedDemo: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var apiKeyDraft by remember(geminiApiKey) { mutableStateOf(geminiApiKey) }
     var searchDraft by remember(currentQuery) { mutableStateOf(currentQuery) }
     val fmt = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
@@ -56,13 +63,36 @@ fun LogsSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Telemetry Logs & Settings") },
+        title = { Text("AI Engine, Settings & Logs") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Optional Gemini API Key (for Research AI)", style = MaterialTheme.typography.labelMedium)
+                Text("AI Engine (Default: On-Device Nano)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = aiEngineMode == AiEngineMode.ON_DEVICE_NANO,
+                        onClick = { onSelectAiMode(AiEngineMode.ON_DEVICE_NANO) },
+                        label = { Text("On-Device Nano") }
+                    )
+                    FilterChip(
+                        selected = aiEngineMode == AiEngineMode.CLOUD_FLASH_LITE,
+                        onClick = { onSelectAiMode(AiEngineMode.CLOUD_FLASH_LITE) },
+                        label = { Text("Cloud Flash-Lite") }
+                    )
+                }
+
+                Text(
+                    text = if (aiEngineMode == AiEngineMode.ON_DEVICE_NANO) {
+                        "Uses Samsung S26 on-device Gemini Nano (no API key, free, offline)."
+                    } else {
+                        "Uses Cloud gemini-2.5-flash-lite (free tier on AI Studio, best multilingual accuracy)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = apiKeyDraft,
@@ -70,21 +100,32 @@ fun LogsSettingsDialog(
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        placeholder = { Text("AIza...") }
+                        placeholder = { Text("Optional Gemini API Key") }
                     )
                     Button(onClick = { onSaveApiKey(apiKeyDraft) }) {
                         Text("Save")
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        onSeedDemo()
-                        onDismiss()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Load Sample Day Data")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Get Free API Key")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSeedDemo()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Sample Day")
+                    }
                 }
 
                 HorizontalDivider()

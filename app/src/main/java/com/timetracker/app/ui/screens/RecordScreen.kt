@@ -70,7 +70,7 @@ import java.util.Locale
 @Composable
 fun RecordScreen(
     state: RecordUiState,
-    hasApiKey: Boolean,
+    aiEngineLabel: String,
     activeEntries: List<TimeEntryEntity>,
     recentEntries: List<TimeEntryEntity>,
     allNodes: List<ActivityNodeEntity>,
@@ -113,42 +113,6 @@ fun RecordScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (!hasApiKey) {
-            item {
-                Card(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Key,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Configure Gemini API Key",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Text(
-                                text = "Tap here to add your Gemini API key for multilingual AI voice understanding & tree classification.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Live In-Progress Activities
         if (activeEntries.isNotEmpty()) {
             item {
@@ -230,10 +194,9 @@ fun RecordScreen(
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "${zone.id} • ${locale.toLanguageTag()} • AI Semantic Engine",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    AssistChip(
+                        onClick = onOpenSettings,
+                        label = { Text("${zone.id} • $aiEngineLabel") }
                     )
                     Spacer(Modifier.height(14.dp))
 

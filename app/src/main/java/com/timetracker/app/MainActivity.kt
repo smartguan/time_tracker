@@ -68,13 +68,14 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     val logs by vm.filteredLogs.collectAsState()
     val logFilter by vm.logFilter.collectAsState()
     val geminiApiKey by vm.geminiApiKey.collectAsState()
+    val aiEngineMode by vm.aiEngineMode.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLogsSettings by remember { mutableStateOf(false) }
 
     val voiceManager = remember { VoiceCaptureManager(context, vm.logger) }
     DisposableEffect(Unit) {
-        onDispose { voiceManager.stopListening() }
+        onDispose { voiceManager.destroy() }
     }
 
     fun startVoiceCapture() {
@@ -134,7 +135,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             when (selectedTab) {
                 0 -> RecordScreen(
                     state = recordState,
-                    hasApiKey = geminiApiKey.isNotBlank(),
+                    aiEngineLabel = aiEngineMode.label,
                     activeEntries = activeEntries,
                     recentEntries = recentEntries,
                     allNodes = allNodes,
@@ -182,7 +183,9 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             logs = logs,
             currentLevel = logFilter.first,
             currentQuery = logFilter.second,
+            aiEngineMode = aiEngineMode,
             geminiApiKey = geminiApiKey,
+            onSelectAiMode = vm::setAiEngineMode,
             onFilterChanged = vm::setLogFilter,
             onSaveApiKey = vm::saveGeminiApiKey,
             onClearLogs = vm::clearLogs,

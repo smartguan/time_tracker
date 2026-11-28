@@ -3,6 +3,8 @@ package com.timetracker.app.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -13,7 +15,15 @@ class VoiceCaptureManager(
     private val context: Context,
     private val logger: TelemetryLogger
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var retriedColdStart = false
+
+    private fun ensureRecognizer(): SpeechRecognizer {
+        return recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
+            recognizer = it
+        }
+    }
 
     fun startListening(
         onPartial: (String) -> Unit,
@@ -27,10 +37,16 @@ class VoiceCaptureManager(
             return
         }
 
-        stopListening()
-        val speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
-        recognizer = speechRecognizer
+        retriedColdStart = false
+        beginSession(onPartial, onFinalResult, onError)
+    }
 
+    private fun beginSession(
+        onPartial: (String) -> Unit,
+        onFinalResult: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val speechRecognizer = ensureRecognizer()
         speechRecognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 logger.trace("VoiceCapture", "Microphone ready")
@@ -42,6 +58,17 @@ class VoiceCaptureManager(
             override fun onEndOfSpeech() = Unit
 
             override fun onError(errorCode: Int) {
+                // On cold start (first tap), Android's RecognitionService occasionally emits
+                // ERROR_CLIENT (5) or ERROR_RECOGNIZER_BUSY (8) while binding; retry once smoothly.
+                if (!retriedColdStart && (errorCode == SpeechRecognizer.ERROR_CLIENT || errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+                    retriedColdStart = true
+                    logger.info("VoiceCapture", "Cold-start recognizer bounce detected; retrying once", mapOf("code" to errorCode))
+                    runCatching { speechRecognizer.cancel() }
+                    mainHandler.postDelayed({
+                        beginSession(onPartial, onFinalResult, onError)
+                    }, 250L)
+                    return
+                }
                 val message = mapSpeechError(errorCode)
                 logger.warn("VoiceCapture", "Speech recognition error", mapOf("code" to errorCode, "msg" to message))
                 onError(message)
@@ -80,8 +107,14 @@ class VoiceCaptureManager(
     }
 
     fun stopListening() {
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { recognizer?.stopListening() }
+    }
+
+    fun destroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching {
-            recognizer?.stopListening()
+            recognizer?.cancel()
             recognizer?.destroy()
         }
         recognizer = null
