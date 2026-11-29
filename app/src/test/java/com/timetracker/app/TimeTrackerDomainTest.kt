@@ -197,6 +197,54 @@ class TimeTrackerDomainTest {
         assertTrue("Barbie" !in remainingNames)
     }
 
+    @Test
+    fun multiPeopleActivity_canonicalizesAndSplitsTimeEvenlyInObserve() {
+        assertEquals("Bobby & Self", com.timetracker.app.domain.canonicalizePeopleLabel("Self, Bobby"))
+        assertEquals("Bobby & Self", com.timetracker.app.domain.canonicalizePeopleLabel("myself and Bobby".replace("myself", "Self")))
+        assertEquals("Bobby & Wife & Self", com.timetracker.app.domain.canonicalizePeopleLabel("Self + Wife, Bobby"))
+
+        val nodes = listOf(
+            ActivityNodeEntity(id = 1, parentId = null, canonicalName = "Bobby & Self", colorHex = 0xFF3B82F6),
+            ActivityNodeEntity(id = 2, parentId = 1, canonicalName = "Cooking", colorHex = 0xFF3B82F6),
+            ActivityNodeEntity(id = 3, parentId = 2, canonicalName = "Breakfast", colorHex = 0xFF3B82F6),
+            ActivityNodeEntity(id = 4, parentId = null, canonicalName = "Bobby", colorHex = 0xFFEC4899),
+            ActivityNodeEntity(id = 5, parentId = 4, canonicalName = "Playing", colorHex = 0xFFEC4899),
+            ActivityNodeEntity(id = 6, parentId = 5, canonicalName = "Minecraft", colorHex = 0xFFEC4899)
+        )
+        val entries = listOf(
+            TimeEntryEntity(
+                id = 10,
+                nodeId = 3, // Bobby & Self -> Cooking -> Breakfast (20m => 10m Bobby + 10m Self)
+                rawTranscript = "Cooking breakfast for myself and Bobby",
+                startEpochMs = fixedNow.withHour(8).withMinute(0).toInstant().toEpochMilli(),
+                endEpochMs = fixedNow.withHour(8).withMinute(20).toInstant().toEpochMilli(),
+                zoneId = testZone.id,
+                localeTag = "en-US"
+            ),
+            TimeEntryEntity(
+                id = 11,
+                nodeId = 6, // Bobby -> Playing -> Minecraft (30m)
+                rawTranscript = "Playing Minecraft with Bobby",
+                startEpochMs = fixedNow.withHour(9).withMinute(0).toInstant().toEpochMilli(),
+                endEpochMs = fixedNow.withHour(9).withMinute(30).toInstant().toEpochMilli(),
+                zoneId = testZone.id,
+                localeTag = "en-US"
+            )
+        )
+
+        val analytics = TimeWindowAnalytics.analyze(entries, nodes, TimeWindowPreset.DAILY, testZone, 1440L)
+        assertEquals(50L, analytics.totalMinutes)
+        assertEquals(1390L, analytics.untrackedMinutes)
+        assertEquals(2, analytics.treeBranches.size) // Bobby (40m) and Self (10m)
+
+        val bobbyBranch = analytics.treeBranches.first { it.name == "Bobby" }
+        val selfBranch = analytics.treeBranches.first { it.name == "Self" }
+        assertEquals(40L, bobbyBranch.totalMinutes)
+        assertEquals(10L, selfBranch.totalMinutes)
+        assertEquals(2, bobbyBranch.actions.size) // Playing (30m) + Cooking (10m)
+        assertEquals(1, selfBranch.actions.size) // Cooking (10m)
+    }
+
     private class InMemoryDao : TimeTrackerDao {
         private var nextNodeId = 1L
         private var nextEntryId = 1L

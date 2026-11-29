@@ -180,6 +180,14 @@
         { "offsetMinutes": 26, "input": "買完晚餐", "expectedIntent": "END", "expectedClosedSessionKey": "dinner", "expectedDurationMinutes": 20 },
         { "offsetMinutes": 45, "input": "Finished company work", "expectedIntent": "END", "expectedClosedSessionKey": "work", "expectedDurationMinutes": 45 }
       ]
+    },
+    {
+      "id": "21_multi_people_breakfast_consolidation",
+      "description": "Cooking breakfast for both self and Bobby starts and ends as a single consolidated multi-people activity.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "Cooking breakfast for myself and Bobby", "expectedIntent": "START", "sessionKey": "breakfast" },
+        { "offsetMinutes": 18, "input": "Done cooking breakfast", "expectedIntent": "END", "expectedClosedSessionKey": "breakfast", "expectedDurationMinutes": 18 }
+      ]
     }
   ]
 }

@@ -146,44 +146,88 @@ object TimeWindowAnalytics {
         val sessionCount = entries.size
         val avgSession = if (sessionCount > 0) totalMinutes / sessionCount else 0L
 
-        // Group by Level 1 (People) -> Level 2 (Action) -> Level 3 (Detail)
-        val resolvedEntries = entries.mapNotNull { entry ->
-            val triple = resolveHierarchy(nodeById[entry.nodeId]) ?: return@mapNotNull null
-            entry to triple
+        // Group by individual Level 1 (People) -> Level 2 (Action) -> Level 3 (Detail).
+        // Multi-people entries (e.g. "Bobby & Self") split their duration evenly across each person
+        // so every beneficiary gets fair credit without double-counting total window time.
+        data class AttributedItem(
+            val personName: String,
+            val personKey: String,
+            val actionNode: ActivityNodeEntity,
+            val detailNode: ActivityNodeEntity,
+            val attributedMinutes: Long
+        )
+
+        val singlePersonColorByKey = nodes
+            .filter { it.parentId == null }
+            .mapNotNull { n ->
+                val parsed = parsePeopleNames(n.canonicalName)
+                if (parsed.size == 1) parsed.first().lowercase(Locale.ROOT) to n.colorHex else null
+            }
+            .toMap()
+
+        val fallbackPalette = listOf(
+            0xFFEC4899L, 0xFF3B82F6L, 0xFF10B981L, 0xFFF59E0BL,
+            0xFF8B5CF6L, 0xFF06B6D4L, 0xFF6366F1L, 0xFFF97316L
+        )
+
+        val attributedItems = entries.flatMap { entry ->
+            val triple = resolveHierarchy(nodeById[entry.nodeId]) ?: return@flatMap emptyList()
+            val peopleNames = parsePeopleNames(triple.first.canonicalName).ifEmpty { listOf(triple.first.canonicalName) }
+            val count = peopleNames.size
+            val baseMins = entry.durationMinutes / count
+            val remainder = (entry.durationMinutes % count).toInt()
+            peopleNames.mapIndexed { idx, personName ->
+                val share = baseMins + if (idx < remainder) 1L else 0L
+                AttributedItem(
+                    personName = personName,
+                    personKey = personName.lowercase(Locale.ROOT),
+                    actionNode = triple.second,
+                    detailNode = triple.third,
+                    attributedMinutes = share
+                )
+            }
         }
 
-        val treeBranches = resolvedEntries.groupBy { it.second.first.id }.mapNotNull { (peopleId, peopleItems) ->
-            val peopleNode = nodeById[peopleId] ?: return@mapNotNull null
-            val peopleMinutes = peopleItems.sumOf { it.first.durationMinutes }
+        val treeBranches = attributedItems.groupBy { it.personKey }.entries.mapIndexed { idx, (personKey, peopleItems) ->
+            val displayName = peopleItems.first().personName
+            val peopleMinutes = peopleItems.sumOf { it.attributedMinutes }
             val pctOfWindow = peopleMinutes.toFloat() / effectiveWindowMins.toFloat()
+            val colorHex = singlePersonColorByKey[personKey]
+                ?: fallbackPalette[(personKey.hashCode().and(0x7fffffff) + idx) % fallbackPalette.size]
+            val matchingRootId = nodes.firstOrNull {
+                it.parentId == null && it.canonicalName.equals(displayName, ignoreCase = true)
+            }?.id ?: -(personKey.hashCode().toLong().and(0x7fffffff) + 100L)
 
-            val actionSummaries = peopleItems.groupBy { it.second.second.id }.mapNotNull { (actionId, actionItems) ->
-                val actionNode = nodeById[actionId] ?: return@mapNotNull null
-                val actionMinutes = actionItems.sumOf { it.first.durationMinutes }
+            val actionSummaries = peopleItems.groupBy { it.actionNode.canonicalName.lowercase(Locale.ROOT) }.map { (_, actionItems) ->
+                val firstAction = actionItems.first().actionNode
+                val actionMinutes = actionItems.sumOf { it.attributedMinutes }
 
-                val detailSummaries = actionItems.groupBy { it.second.third.id }.mapNotNull { (detailId, detailItems) ->
-                    val detailNode = nodeById[detailId] ?: return@mapNotNull null
+                val detailSummaries = actionItems.groupBy { it.detailNode.canonicalName.lowercase(Locale.ROOT) }.map { (_, detailItems) ->
+                    val firstDetail = detailItems.first().detailNode
+                    val allAliases = detailItems
+                        .flatMap { it.detailNode.aliases.split(",").map { a -> a.trim() }.filter { a -> a.isNotBlank() } }
+                        .distinct()
                     TreeLeafSummary(
-                        nodeId = detailNode.id,
-                        canonicalName = detailNode.canonicalName,
-                        aliases = detailNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() },
-                        totalMinutes = detailItems.sumOf { it.first.durationMinutes },
+                        nodeId = firstDetail.id,
+                        canonicalName = firstDetail.canonicalName,
+                        aliases = allAliases,
+                        totalMinutes = detailItems.sumOf { it.attributedMinutes },
                         sessionCount = detailItems.size
                     )
                 }.sortedByDescending { it.totalMinutes }
 
                 TreeActionSummary(
-                    actionNodeId = actionNode.id,
-                    actionName = actionNode.canonicalName,
+                    actionNodeId = firstAction.id,
+                    actionName = firstAction.canonicalName,
                     totalMinutes = actionMinutes,
                     details = detailSummaries
                 )
             }.sortedByDescending { it.totalMinutes }
 
             TreeBranchSummary(
-                rootNodeId = peopleNode.id,
-                name = peopleNode.canonicalName,
-                colorHex = peopleNode.colorHex,
+                rootNodeId = matchingRootId,
+                name = displayName,
+                colorHex = colorHex,
                 totalMinutes = peopleMinutes,
                 percentage = pctOfWindow,
                 actions = actionSummaries

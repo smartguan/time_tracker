@@ -208,9 +208,32 @@ internal fun extractJsonObject(raw: String): String {
     return if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
 }
 
+internal fun parsePeopleNames(raw: String): List<String> {
+    if (raw.isBlank()) return emptyList()
+    val tokens = raw.split(Regex("""\s*(?:&|,|\+|/|(?i:\band\b)|同|和|與)\s*"""))
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<String>()
+    for (token in tokens) {
+        val key = token.lowercase(Locale.ROOT)
+        if (seen.add(key)) {
+            result.add(token)
+        }
+    }
+    return result
+}
+
+internal fun canonicalizePeopleLabel(raw: String, fallback: String = "Self"): String {
+    val names = parsePeopleNames(raw)
+    if (names.isEmpty()) return fallback
+    return names.sortedWith(compareBy<String> { it.equals("Self", ignoreCase = true) }.thenBy { it.lowercase(Locale.ROOT) })
+        .joinToString(" & ")
+}
+
 /**
  * LLM-powered semantic understanding & 3-level Attention Tree classifier:
- * Level 1: People (whom attention is paid for)
+ * Level 1: People (whom attention is paid for; supports 1 or multiple people joined by " & ")
  * Level 2: Action (what action is done)
  * Level 3: Short Details (concise specific context, deduplicated across wording/languages)
  */
@@ -255,10 +278,11 @@ class LlmSemanticEngine(
             Classify EVERY activity into a strict 3-level Attention Tree:
             - level1People: WHOM the attention is paid for (e.g. "Self", "Bobby", "Son", "Wife", "Family", "Friends").
               * ALWAYS use "Self" for solo personal activities, solo work/company tasks, coding, studying, exercise, or sleeping. Only use another person's name/role when the attention is directly for that specific person.
-            - level2Action: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Sleeping", "Feeding", "Coding", "Walking").
+              * MULTI-PEOPLE SUPPORT: If an activity serves MULTIPLE people (e.g. cooking breakfast for both myself and Bobby, or driving Wife and Bobby), include ALL of them joined with " & " (e.g. "Bobby & Self", "Bobby & Wife"). NEVER drop a beneficiary.
+            - level2Action: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Cooking", "Sleeping", "Feeding", "Coding", "Walking").
               * Stay faithful to what the user actually did—NEVER substitute a different action (buying food is "Buying", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
               * NEVER use empty filler verbs like "Doing", "Making", or "Having" (e.g. "做公司d野" is "Work", NOT "Doing").
-            - level3Detail: SHORT specific detail (1-4 words, e.g. "Company tasks", "Ball pit", "Dinner", "Sleep").
+            - level3Detail: SHORT specific detail (1-4 words, e.g. "Company tasks", "Ball pit", "Breakfast", "Dinner", "Sleep").
 
             STRICT RULES:
             - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
@@ -271,6 +295,7 @@ class LlmSemanticEngine(
 
             EXAMPLES:
             Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"Playing with Bobby at ball pit."}
+            Input: "Cooking breakfast for myself and Bobby" -> {"intent":"START","activityPhrase":"cooking breakfast for myself and Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby & Self","level2Action":"Cooking","level3Detail":"Breakfast","reasoning":"Cooking breakfast serves both Bobby and Self."}
             Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Wife","level2Action":"Buying","level3Detail":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
             Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Sleeping","level3Detail":"Sleep","reasoning":"Personal sleep."}
             Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Work","level3Detail":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
@@ -320,7 +345,12 @@ class LlmSemanticEngine(
                 .getOrDefault(TreeAction.ADD_TO_TREE)
             val mergeLeafId = if (obj.isNull("mergeLeafId")) null else obj.optLong("mergeLeafId").takeIf { it > 0 }
 
-            val people = cleanLabel(obj.optString("level1People", ""), fallback = "Self")
+            val rawPeople = when (val pVal = obj.opt("level1People")) {
+                is JSONArray -> (0 until pVal.length()).mapNotNull { pVal.optString(it).takeIf { s -> s.isNotBlank() } }.joinToString(" & ")
+                is String -> pVal
+                else -> ""
+            }
+            val people = canonicalizePeopleLabel(cleanLabel(rawPeople, fallback = "Self"), fallback = "Self")
             val action = cleanLabel(obj.optString("level2Action", ""), fallback = "Activity")
             val detail = cleanLabel(obj.optString("level3Detail", ""), fallback = cleaned.take(32))
 

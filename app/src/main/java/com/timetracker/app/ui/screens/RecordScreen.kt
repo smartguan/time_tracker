@@ -102,7 +102,11 @@ fun RecordScreen(
     val clipboardManager = LocalClipboardManager.current
     val nodeMap = allNodes.associateBy { it.id }
     val existingPeopleNames = remember(allNodes) {
-        allNodes.filter { it.parentId == null }.map { it.canonicalName }.distinct().sorted()
+        allNodes
+            .filter { it.parentId == null }
+            .flatMap { com.timetracker.app.domain.parsePeopleNames(it.canonicalName) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .sortedWith(compareBy<String> { it.equals("Self", ignoreCase = true) }.thenBy { it.lowercase(Locale.ROOT) })
     }
     var editingEntry by remember { mutableStateOf<TimeEntryEntity?>(null) }
     val zone = ZoneId.systemDefault()
@@ -340,7 +344,9 @@ fun RecordScreen(
                                         text = formatNodePath(active.nodeId),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { editingEntry = active }
                                     )
                                     Text(
                                         text = elapsedFormatted,
@@ -568,8 +574,9 @@ fun RecordScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (existingPeopleNames.isNotEmpty()) {
+                        val selectedPeople = com.timetracker.app.domain.parsePeopleNames(peopleDraft)
                         Text(
-                            text = "Tap existing person:",
+                            text = "Tap one or more people:",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -580,9 +587,20 @@ fun RecordScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             existingPeopleNames.forEach { name ->
+                                val isSelected = selectedPeople.any { it.equals(name, ignoreCase = true) }
                                 FilterChip(
-                                    selected = peopleDraft.equals(name, ignoreCase = true),
-                                    onClick = { peopleDraft = name },
+                                    selected = isSelected,
+                                    onClick = {
+                                        val updated = if (isSelected) {
+                                            selectedPeople.filterNot { it.equals(name, ignoreCase = true) }
+                                        } else {
+                                            selectedPeople + name
+                                        }
+                                        peopleDraft = com.timetracker.app.domain.canonicalizePeopleLabel(
+                                            updated.joinToString(" & "),
+                                            fallback = ""
+                                        )
+                                    },
                                     label = { Text(name) }
                                 )
                             }
@@ -591,7 +609,7 @@ fun RecordScreen(
                     OutlinedTextField(
                         value = peopleDraft,
                         onValueChange = { peopleDraft = it },
-                        label = { Text("Level 1: People") },
+                        label = { Text("Level 1: People (e.g. Bobby & Self)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

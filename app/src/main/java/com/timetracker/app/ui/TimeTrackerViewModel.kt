@@ -478,7 +478,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         newActionName: String,
         newDetailName: String
     ) {
-        val people = newPeopleName.trim()
+        val people = com.timetracker.app.domain.canonicalizePeopleLabel(newPeopleName, fallback = "")
         val action = newActionName.trim()
         val detail = newDetailName.trim()
         if (people.isBlank() || action.isBlank() || detail.isBlank()) return
@@ -500,13 +500,17 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 )
                 val outcome = app.semanticEngine.persistTreeDecision(interp, detail)
 
-                // Learn phonetic ASR correction alias on Level 1 People (e.g., "barbie" -> Bobby)
-                val oldNorm = oldPeopleName.trim().lowercase(Locale.ROOT)
-                if (oldNorm.isNotBlank() && !oldNorm.equals(people, ignoreCase = true)) {
-                    val mergedAliases = (outcome.peopleNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + oldNorm)
-                        .distinct()
-                        .joinToString(",")
-                    dao.updateNode(outcome.peopleNode.copy(aliases = mergedAliases))
+                // Learn phonetic ASR correction alias only on 1-to-1 person renames (e.g. "barbie" -> Bobby)
+                val oldPeopleList = com.timetracker.app.domain.parsePeopleNames(oldPeopleName)
+                val newPeopleList = com.timetracker.app.domain.parsePeopleNames(people)
+                if (oldPeopleList.size == 1 && newPeopleList.size == 1) {
+                    val oldNorm = oldPeopleList.first().lowercase(Locale.ROOT)
+                    if (!oldNorm.equals(newPeopleList.first(), ignoreCase = true)) {
+                        val mergedAliases = (outcome.peopleNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + oldNorm)
+                            .distinct()
+                            .joinToString(",")
+                        dao.updateNode(outcome.peopleNode.copy(aliases = mergedAliases))
+                    }
                 }
 
                 dao.updateEntryNode(entryId, outcome.detailNode.id)
