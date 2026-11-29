@@ -1,0 +1,51 @@
+{
+  "version": "1.0",
+  "description": "Multi-turn golden scenarios for evaluating on-the-spot Start & End voice consolidation, cross-language matching, multitasking disambiguation, and duration calculation.",
+  "minPassRate": 0.90,
+  "scenarios": [
+    {
+      "id": "single_english_minecraft",
+      "description": "Start playing Minecraft with Bobby, then end 25 minutes later.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "Playing Minecraft with Bobby", "expectedIntent": "START", "sessionKey": "minecraft" },
+        { "offsetMinutes": 25, "input": "Done playing minecraft", "expectedIntent": "END", "expectedClosedSessionKey": "minecraft", "expectedDurationMinutes": 25 }
+      ]
+    },
+    {
+      "id": "cross_language_cantonese_start_english_end",
+      "description": "Start in Cantonese (波波池), end in English (ball pit) 40 minutes later.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "我同Bobby去波波池玩", "expectedIntent": "START", "sessionKey": "ballpit" },
+        { "offsetMinutes": 40, "input": "Finished ball pit", "expectedIntent": "END", "expectedClosedSessionKey": "ballpit", "expectedDurationMinutes": 40 }
+      ]
+    },
+    {
+      "id": "cross_language_english_start_cantonese_end",
+      "description": "Start in English (Feeding baby), end in Cantonese (餵完奶啦) 20 minutes later.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "Feeding baby", "expectedIntent": "START", "sessionKey": "feeding" },
+        { "offsetMinutes": 20, "input": "餵完奶啦", "expectedIntent": "END", "expectedClosedSessionKey": "feeding", "expectedDurationMinutes": 20 }
+      ]
+    },
+    {
+      "id": "multitask_3_concurrent_selective_end",
+      "description": "3 concurrent activities started in English & Cantonese, ended out-of-order by voice.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "Playing Minecraft with Bobby", "expectedIntent": "START", "sessionKey": "minecraft" },
+        { "offsetMinutes": 5, "input": "買緊晚餐畀我太太", "expectedIntent": "START", "sessionKey": "dinner" },
+        { "offsetMinutes": 8, "input": "做公司d野", "expectedIntent": "START", "sessionKey": "work" },
+        { "offsetMinutes": 20, "input": "Done playing minecraft", "expectedIntent": "END", "expectedClosedSessionKey": "minecraft", "expectedDurationMinutes": 20 },
+        { "offsetMinutes": 25, "input": "買完晚餐啦", "expectedIntent": "END", "expectedClosedSessionKey": "dinner", "expectedDurationMinutes": 20 },
+        { "offsetMinutes": 50, "input": "Done with company work", "expectedIntent": "END", "expectedClosedSessionKey": "work", "expectedDurationMinutes": 42 }
+      ]
+    },
+    {
+      "id": "generic_done_closes_active_sleep",
+      "description": "Start Cantonese sleep, close with generic English Done.",
+      "steps": [
+        { "offsetMinutes": 0, "input": "瞓覺", "expectedIntent": "START", "sessionKey": "sleep" },
+        { "offsetMinutes": 45, "input": "Done", "expectedIntent": "END", "expectedClosedSessionKey": "sleep", "expectedDurationMinutes": 45 }
+      ]
+    }
+  ]
+}

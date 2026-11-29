@@ -14,5 +14,5 @@ These principles apply to **all development iterations** of the `time_tracker` A
    - Keep binary size, memory footprint, and startup time minimal.
 5. **Document Every Iteration Spec:**
    - Record the spec and changes for each development iteration as a Markdown file inside `iterations/` (e.g., `iterations/iteration-01-mvp.md`, `iterations/iteration-02-...md`).
-6. **Run Offline Prompt Eval After Every Prompt Change:**
-   - Whenever the parsing or classification prompt in `LlmSemanticEngine.kt` is modified, update `evals/golden_dataset.json` with any newly discovered failure cases and run `./gradlew testDebugUnitTest` (with `GEMINI_API_KEY` set for live golden scoring) to verify pass rate `>= 90%`.
+6. **Run Offline Evals After Every Prompt Change:**
+   - Whenever the parsing or classification prompt in `LlmSemanticEngine.kt` is modified, update `evals/golden_dataset.json` (classification) and `evals/start_end_consolidation_dataset.json` (multi-turn start/end consolidation) with any newly discovered failure cases and run `./gradlew testDebugUnitTest` (with `GEMINI_API_KEY` set for live golden scoring) to verify pass rate `>= 90%`.
