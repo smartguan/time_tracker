@@ -157,9 +157,51 @@ class TimeTrackerDomainTest {
         assertEquals(1, snap.lateNightSessionsCount)
     }
 
+    @Test
+    fun pruneUnreferencedNodes_removesOrphanedPeopleActionDetailTree() = runTest {
+        val dao = InMemoryDao()
+        val fakeTransport = object : LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = "{}"
+        }
+        val engine = LlmSemanticEngine(dao, fakeTransport)
+
+        // Create Barbie -> Sleeping -> Sleep and Bobby -> Playing -> Minecraft
+        val barbie = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Barbie"))
+        val barbieSleepAction = dao.insertNode(ActivityNodeEntity(parentId = barbie, canonicalName = "Sleeping"))
+        val barbieSleepDetail = dao.insertNode(ActivityNodeEntity(parentId = barbieSleepAction, canonicalName = "Sleep"))
+
+        val bobby = dao.insertNode(ActivityNodeEntity(parentId = null, canonicalName = "Bobby"))
+        val bobbyPlayAction = dao.insertNode(ActivityNodeEntity(parentId = bobby, canonicalName = "Playing"))
+        val bobbyMinecraftDetail = dao.insertNode(ActivityNodeEntity(parentId = bobbyPlayAction, canonicalName = "Minecraft"))
+
+        // Entry initially points to Barbie -> Sleeping -> Sleep
+        val entryId = dao.insertEntry(
+            TimeEntryEntity(
+                nodeId = barbieSleepDetail,
+                rawTranscript = "taking Barbie to sleep",
+                startEpochMs = 1_000L,
+                endEpochMs = 61_000L,
+                zoneId = testZone.id,
+                localeTag = "en-US"
+            )
+        )
+        // Reassign entry to Bobby -> Playing -> Minecraft, leaving Barbie completely unreferenced
+        dao.updateEntryNode(entryId, bobbyMinecraftDetail)
+
+        val removedCount = engine.pruneUnreferencedNodes()
+        assertEquals(3, removedCount)
+        val remainingNames = dao.getAllNodes().map { it.canonicalName }
+        assertTrue("Bobby" in remainingNames)
+        assertTrue("Playing" in remainingNames)
+        assertTrue("Minecraft" in remainingNames)
+        assertTrue("Barbie" !in remainingNames)
+    }
+
     private class InMemoryDao : TimeTrackerDao {
         private var nextNodeId = 1L
+        private var nextEntryId = 1L
         private val nodes = mutableListOf<ActivityNodeEntity>()
+        private val entries = mutableListOf<TimeEntryEntity>()
 
         override fun observeAllNodes(): Flow<List<ActivityNodeEntity>> = flowOf(nodes.toList())
         override suspend fun getAllNodes(): List<ActivityNodeEntity> = nodes.toList()
@@ -174,15 +216,31 @@ class TimeTrackerDomainTest {
             if (idx >= 0) nodes[idx] = node
         }
 
-        override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
-        override suspend fun getActiveEntries(): List<TimeEntryEntity> = emptyList()
+        override suspend fun getReferencedNodeIds(): List<Long> = entries.map { it.nodeId }.distinct()
+
+        override suspend fun deleteNodesByIds(nodeIds: List<Long>) {
+            val toDelete = nodeIds.toSet()
+            nodes.removeAll { it.id in toDelete }
+        }
+
+        override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(entries.filter { it.endEpochMs == null })
+        override suspend fun getActiveEntries(): List<TimeEntryEntity> = entries.filter { it.endEpochMs == null }
         override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String) = Unit
-        override suspend fun updateEntryNode(entryId: Long, newNodeId: Long) = Unit
+        override suspend fun updateEntryNode(entryId: Long, newNodeId: Long) {
+            val idx = entries.indexOfFirst { it.id == entryId }
+            if (idx >= 0) entries[idx] = entries[idx].copy(nodeId = newNodeId)
+        }
         override fun observeEntriesInRange(fromEpochMs: Long, toEpochMs: Long): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getEntriesInRange(fromEpochMs: Long, toEpochMs: Long): List<TimeEntryEntity> = emptyList()
-        override fun observeRecentEntries(limit: Int): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
-        override suspend fun insertEntry(entry: TimeEntryEntity): Long = 1L
-        override suspend fun deleteEntry(entryId: Long) = Unit
+        override fun observeRecentEntries(limit: Int): Flow<List<TimeEntryEntity>> = flowOf(entries.filter { it.endEpochMs != null })
+        override suspend fun insertEntry(entry: TimeEntryEntity): Long {
+            val id = if (entry.id == 0L) nextEntryId++ else entry.id
+            entries.add(entry.copy(id = id))
+            return id
+        }
+        override suspend fun deleteEntry(entryId: Long) {
+            entries.removeAll { it.id == entryId }
+        }
         override suspend fun insertLog(log: AppLogEntity): Long = 1L
         override fun observeLogs(level: String, query: String, limit: Int): Flow<List<AppLogEntity>> = flowOf(emptyList())
         override suspend fun clearLogs() = Unit

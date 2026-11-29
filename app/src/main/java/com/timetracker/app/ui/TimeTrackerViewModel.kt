@@ -175,6 +175,12 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RecommendUiState())
 
+    init {
+        viewModelScope.launch {
+            runCatching { app.semanticEngine.pruneUnreferencedNodes() }
+        }
+    }
+
     // --- Record Actions (LLM-Powered Semantic Understanding) ---
     fun setListening(listening: Boolean) {
         _recordState.update { it.copy(isListening = listening, errorMessage = null) }
@@ -460,6 +466,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     fun deleteEntry(entryId: Long) {
         viewModelScope.launch {
             dao.deleteEntry(entryId)
+            app.semanticEngine.pruneUnreferencedNodes()
             logger.info("Record", "Deleted entry", mapOf("entryId" to entryId))
         }
     }
@@ -503,6 +510,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 }
 
                 dao.updateEntryNode(entryId, outcome.detailNode.id)
+                app.semanticEngine.pruneUnreferencedNodes()
                 logger.info(
                     "Record",
                     "User corrected entry classification",

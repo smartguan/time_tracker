@@ -239,6 +239,8 @@ class PromptOfflineEvalTest {
         override suspend fun getAllNodes(): List<ActivityNodeEntity> = emptyList()
         override suspend fun insertNode(node: ActivityNodeEntity): Long = 1L
         override suspend fun updateNode(node: ActivityNodeEntity) = Unit
+        override suspend fun getReferencedNodeIds(): List<Long> = emptyList()
+        override suspend fun deleteNodesByIds(nodeIds: List<Long>) = Unit
         override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getActiveEntries(): List<TimeEntryEntity> = emptyList()
         override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String) = Unit

@@ -22,6 +22,12 @@ interface TimeTrackerDao {
     @Update
     suspend fun updateNode(node: ActivityNodeEntity)
 
+    @Query("SELECT DISTINCT nodeId FROM time_entries")
+    suspend fun getReferencedNodeIds(): List<Long>
+
+    @Query("DELETE FROM activity_nodes WHERE id IN (:nodeIds)")
+    suspend fun deleteNodesByIds(nodeIds: List<Long>)
+
     // --- Time Entries ---
     @Query("SELECT * FROM time_entries WHERE endEpochMs IS NULL ORDER BY startEpochMs DESC")
     fun observeActiveEntries(): Flow<List<TimeEntryEntity>>

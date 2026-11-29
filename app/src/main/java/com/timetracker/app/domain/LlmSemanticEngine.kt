@@ -463,6 +463,32 @@ class LlmSemanticEngine(
         return outcome
     }
 
+    /**
+     * Removes any tree nodes (Level 3 Detail, Level 2 Action, Level 1 People) that are no longer
+     * referenced by any TimeEntry (active or completed), keeping all ancestors of referenced nodes.
+     */
+    suspend fun pruneUnreferencedNodes(): Int {
+        val allNodes = dao.getAllNodes()
+        if (allNodes.isEmpty()) return 0
+        val nodeById = allNodes.associateBy { it.id }
+        val referencedLeafIds = dao.getReferencedNodeIds()
+
+        val keepIds = mutableSetOf<Long>()
+        referencedLeafIds.forEach { leafId ->
+            var currentId: Long? = leafId
+            while (currentId != null && keepIds.add(currentId)) {
+                currentId = nodeById[currentId]?.parentId
+            }
+        }
+
+        val orphanIds = allNodes.map { it.id }.filter { it !in keepIds }
+        if (orphanIds.isNotEmpty()) {
+            dao.deleteNodesByIds(orphanIds)
+            logger.info("TreeStore", "Pruned unreferenced tree nodes", mapOf("removedCount" to orphanIds.size))
+        }
+        return orphanIds.size
+    }
+
     private fun build3LevelTreeJson(nodes: List<ActivityNodeEntity>): JSONArray {
         val level1 = nodes.filter { it.parentId == null }
         val byParent = nodes.filter { it.parentId != null }.groupBy { it.parentId }
