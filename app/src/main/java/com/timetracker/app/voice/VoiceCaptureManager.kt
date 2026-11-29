@@ -34,7 +34,7 @@ class VoiceCaptureManager(
     }
 
     fun startListening(
-        language: VoiceLanguage = VoiceLanguage.AUTO,
+        language: VoiceLanguage = VoiceLanguage.CANTONESE,
         onPartial: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit

@@ -212,20 +212,7 @@ fun RecordScreen(
                         onClick = onOpenSettings,
                         label = { Text("${zone.id} • $aiEngineLabel") }
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VoiceLanguage.entries.forEach { lang ->
-                            FilterChip(
-                                selected = voiceLanguage == lang,
-                                onClick = { onSelectVoiceLanguage(lang) },
-                                label = { Text(lang.label) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Box(contentAlignment = Alignment.Center) {
                         if (state.isListening) {

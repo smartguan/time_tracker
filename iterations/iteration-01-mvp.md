@@ -2,19 +2,19 @@
 
 **App Name:** Attention Tracker  
 **Target Device:** Samsung Galaxy S26 (Android 15/16, `minSdk = 26`, `targetSdk = 35`)  
-**Current APK:** `attention-tracker-v1.0.7-mvp.apk`
+**Current APK:** `attention-tracker-v1.0.8-mvp.apk`
 
 ## Core MVP Requirements
 1. **3-Level Attention Tree Taxonomy:**
-   - **Level 1 — People:** Whom the attention is paid for (e.g., `Son`, `Baby`, `Self`, `Wife`, `Work Team`, `Friends`).
-   - **Level 2 — Action:** What action is done during this attention (e.g., `Playing`, `Feeding`, `Sleep Soothing`, `Coding`, `Exercise`).
-   - **Level 3 — Short Details:** Concise specific context (e.g., `Ball pit`, `Bottle milk`, `Cuddling to sleep`, `Attention Tracker app`), semantically deduplicated across wording and languages.
+   - **Level 1 — People:** Whom the attention is paid for (e.g., `Bobby`, `Son`, `Wife`, `Self`, `Work Team`).
+   - **Level 2 — Action:** Exact core verb/action performed (e.g., `Playing`, `Buying`, `Sleeping`, `Feeding`, `Coding`) without substituting unrelated verbs.
+   - **Level 3 — Short Details:** Concise specific context (e.g., `Ball pit`, `Dinner`, `Sleep`), semantically deduplicated across wording and languages.
    - Strict anti-vague-label guardrail (no `"General"` / `"General Activity"` / `"Other"` prefixes).
 2. **Local-First Storage (Room SQLite):**
    - Stores `activity_nodes` (3-level dynamic tree), `time_entries` (nullable `endEpochMs` for live In-Progress sessions), and `app_logs` (queryable structured traces & errors).
-3. **Record (Multilingual Voice Start & End + Dual AI Engine):**
+3. **Record (Cantonese + English Voice Start & End + Dual AI Engine):**
    - Separate on-the-spot Start & End recording with live ticking `HH:MM:SS` In-Progress cards and one-tap **End** button.
-   - One-tap voice language selector (`Auto`, `粵語 (yue-Hant-HK)`, `中文 (zh-CN)`, `EN (en-US)`) + Android 14+ automatic multilingual language switching (`EXTRA_ENABLE_LANGUAGE_SWITCH`) so mixed Cantonese/Mandarin + English speech (e.g., `"我同Bobby去波波池玩"`) transcribes accurately.
+   - Uses `yue-Hant-HK` speech recognition by default (cleanly recognizing both Cantonese and English in the same sentence, with language selector hidden for a minimal UI).
    - User-selectable AI engine:
      - **Default:** On-Device Gemini Nano (`com.google.mlkit:genai-prompt:1.0.0-beta5` via Android AICore) — zero API key, zero cost, offline.
      - **Optional:** Cloud `gemini-3.5-flash-lite` with one-tap **Get Free API Key** setup in Settings.

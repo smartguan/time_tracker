@@ -102,10 +102,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     )
     val aiEngineMode: StateFlow<AiEngineMode> = _aiEngineMode.asStateFlow()
 
-    private val _voiceLanguage = MutableStateFlow(
-        runCatching { VoiceLanguage.valueOf(prefs.getString("voice_language", VoiceLanguage.AUTO.name)!!) }
-            .getOrDefault(VoiceLanguage.AUTO)
-    )
+    private val _voiceLanguage = MutableStateFlow(VoiceLanguage.CANTONESE)
     val voiceLanguage: StateFlow<VoiceLanguage> = _voiceLanguage.asStateFlow()
 
     private val _aiRecommendations = MutableStateFlow<Triple<List<RecommendationItem>, Boolean, String?>>(

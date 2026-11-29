@@ -239,25 +239,26 @@ class LlmSemanticEngine(
 
         val prompt = """
             You are the semantic classifier for "Attention Tracker".
-            The user may speak in any language or mixed languages (e.g., English + Chinese/Cantonese).
+            The user speaks Cantonese, English, Mandarin, or mixed languages.
 
             Classify EVERY activity into a strict 3-level Attention Tree:
-            - level1People: WHOM the attention is paid for (e.g. "Son", "Baby", "Self", "Wife", "Family", "Work Team", "Clients", "Friends", "Home"). Use "Self" if it is a solo personal activity.
-            - level2Action: WHAT action is done (1-2 words, e.g. "Playing", "Feeding", "Sleep Soothing", "Coding", "Meeting", "Exercise", "Cooking", "Reading").
-            - level3Detail: SHORT specific detail (1-4 words, e.g. "Ball pit", "Bottle milk", "Cuddling to sleep", "Attention Tracker app", "Morning walk").
+            - level1People: WHOM the attention is paid for (e.g. "Bobby", "Son", "Wife", "Self", "Family", "Work Team"). Use "Self" if it is a solo activity.
+            - level2Action: The EXACT core action/verb performed (1-2 words). Stay faithful to what the user actually did—NEVER substitute a different action (e.g. buying food is "Buying" or "Shopping", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
+            - level3Detail: SHORT specific detail (1-4 words, e.g. "Ball pit", "Dinner", "Night sleep").
 
             STRICT RULES:
             - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
-            - Reuse existing level1People and level2Action names from EXISTING TREE whenever they mean the same person/action.
-            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME thing in different words/language (e.g. "baby eating" == "Feeding -> Milk", "ball pit with my boy" == "Son -> Playing -> Ball pit").
+            - Reuse existing level1People and level2Action names from EXISTING TREE ONLY when they accurately match the same person/action.
+            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME activity in different words/language.
             - Determine intent:
-              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完波波池了"). Set matchedActiveEntryId from ACTIVE SESSIONS.
+              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完", "搞掂"). Set matchedActiveEntryId from ACTIVE SESSIONS.
               - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
               - "START" otherwise (default for on-the-spot recording).
 
             EXAMPLES:
-            Input: "play in 波波池 with my son" -> {"intent":"START","activityPhrase":"play in 波波池 with my son","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Son","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"波波池 means ball pit; playing with son."}
-            Input: "deep work coding" -> {"intent":"START","activityPhrase":"deep work coding","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Coding","level3Detail":"Deep work","reasoning":"Solo focused software engineering."}
+            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"Playing with Bobby at ball pit."}
+            Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Wife","level2Action":"Buying","level3Detail":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
+            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Sleeping","level3Detail":"Sleep","reasoning":"Personal sleep."}
 
             NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
             ACTIVE SESSIONS: $activeJson
