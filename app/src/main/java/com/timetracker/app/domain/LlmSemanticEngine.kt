@@ -277,7 +277,10 @@ class LlmSemanticEngine(
             STRICT RULES:
             - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
             - Determine intent:
-              - "END" if stopping/finishing an active session (e.g. "done playing minecraft", "done", "stop", "finished", "玩完", "搞掂", "買完晚餐"). You MUST inspect ALL items in ACTIVE ACTIVITIES and set matchedActiveActivityId to the EXACT string "id" that semantically matches the activity being ended (even across languages or when 3+ sessions are active concurrently).
+              - "END" if stopping, finishing, OR reaching the natural completion/outcome of an active session:
+                * Explicit stop words: "done", "stop", "finished", "done playing minecraft", "玩完", "搞掂", "買完晚餐".
+                * Natural completion/outcome signals: arriving at a destination ("到咗", "arrived", "we're here", "parked", "返到屋企") ENDS an active Driving/Commuting/Going session (NEVER start a new "Arriving" activity!); falling asleep ("瞓咗喇", "fell asleep") ENDS an active Sleeping/Soothing session; finishing food/cooking ("煮好喇", "食完") ENDS Cooking/Eating.
+                * Even if voice ASR slightly mishears a place/name (e.g. "呢個靚" for "Legoland"), match it against ACTIVE ACTIVITIES and set matchedActiveActivityId to the EXACT string "id" of the matching active session.
               - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
               - "START" otherwise (default for on-the-spot recording).
 
@@ -289,6 +292,7 @@ class LlmSemanticEngine(
             Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Sleeping","details":"Sleep","reasoning":"Implicit solo activity; no other person mentioned."}
             Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Work","details":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
             Input (when ACTIVE ACTIVITIES has id="act-3" Bobby Playing Minecraft): "Done playing Minecraft" -> {"intent":"END","activityPhrase":"Minecraft","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveActivityId":"act-3","people":["Bobby"],"actionType":"Playing","details":"Minecraft","reasoning":"Matches active activity id=act-3 for Minecraft."}
+            Input (when ACTIVE ACTIVITIES has id="act-4" Bobby Driving Legoland): "我哋到咗Legoland啦" -> {"intent":"END","activityPhrase":"arrived at Legoland","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveActivityId":"act-4","people":["Bobby"],"actionType":"Driving","details":"Legoland","reasoning":"Arriving at destination completes active Driving session id=act-4."}
 
             NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
             ACTIVE ACTIVITIES: $activeJson

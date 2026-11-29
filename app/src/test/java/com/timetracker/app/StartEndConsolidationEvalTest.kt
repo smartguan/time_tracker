@@ -55,6 +55,10 @@ class StartEndConsolidationEvalTest {
             "Prompt must instruct matching exact id across concurrent ACTIVE ACTIVITIES",
             samplePrompt.contains("matchedActiveActivityId") && samplePrompt.contains("ACTIVE ACTIVITIES")
         )
+        assertTrue(
+            "Prompt must treat arrival ('到咗'/'arrived') as END of active driving session",
+            samplePrompt.contains("Natural completion/outcome signals") && samplePrompt.contains("到咗")
+        )
 
         for (sIdx in 0 until scenarios.length()) {
             val scenario = scenarios.getJSONObject(sIdx)

@@ -188,6 +188,14 @@
         { "offsetMinutes": 0, "input": "Cooking breakfast for myself and Bobby", "expectedIntent": "START", "sessionKey": "breakfast" },
         { "offsetMinutes": 18, "input": "Done cooking breakfast", "expectedIntent": "END", "expectedClosedSessionKey": "breakfast", "expectedDurationMinutes": 18 }
       ]
+    },
+    {
+      "id": "22_driving_legoland_arrived_asr_phonetic",
+      "description": "Driving Bobby to Legoland ended by natural Cantonese arrival signal with ASR phonetic mishearing ('呢個靚' for 'Legoland').",
+      "steps": [
+        { "offsetMinutes": 0, "input": "開車帶bobby去legoland玩", "expectedIntent": "START", "sessionKey": "drive_legoland" },
+        { "offsetMinutes": 65, "input": "我哋到咗呢個靚啦", "expectedIntent": "END", "expectedClosedSessionKey": "drive_legoland", "expectedDurationMinutes": 65 }
+      ]
     }
   ]
 }
