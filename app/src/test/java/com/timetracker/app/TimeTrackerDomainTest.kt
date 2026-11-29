@@ -171,6 +171,34 @@ class TimeTrackerDomainTest {
     }
 
     @Test
+    fun onboardedSelfProfile_resolvesSelfAndIsProtectedFromPruning() = runTest {
+        val store = InMemoryAttentionStore()
+        val engine = LlmSemanticEngine(
+            store = store,
+            transport = object : LlmTransport {
+                override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = "{}"
+            }
+        )
+
+        val seth = PersonDocument(
+            id = "p-seth",
+            name = "Seth",
+            relationshipToUser = "Self",
+            aliases = listOf("self", "me", "myself", "i")
+        )
+        store.upsertPerson(seth)
+
+        // Even with 0 activities, Seth (Self) must NOT be pruned
+        assertEquals(0, engine.pruneUnreferencedPersons())
+        assertEquals(listOf("Seth"), store.getPersons().map { it.name })
+
+        // Resolving "Self" and "Bobby" must map "Self" -> Seth (not create a duplicate "Self")
+        val resolved = engine.resolveOrCreatePersons(listOf("Bobby", "Self"))
+        assertEquals(listOf("Bobby", "Seth"), resolved.map { it.name })
+        assertEquals(2, store.getPersons().size)
+    }
+
+    @Test
     fun jsonFileAttentionStore_persistsAndReloadsPersonsAndActivities() = runTest {
         assertEquals("Bobby & Self", canonicalizePeopleLabel("myself and Bobby"))
         val tempDir = Files.createTempDirectory("attention_nosql_test").toFile()

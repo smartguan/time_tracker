@@ -1,0 +1,508 @@
+package com.timetracker.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.timetracker.app.data.local.PersonDocument
+import com.timetracker.app.domain.AiEngineMode
+import com.timetracker.app.ui.components.PersonAvatar
+import com.timetracker.app.ui.components.copyPickedAvatarToLocalStorage
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    persons: List<PersonDocument>,
+    aiEngineMode: AiEngineMode,
+    geminiApiKey: String,
+    onSavePersonProfile: (personId: String?, name: String, relationship: String, profilePicPath: String?, aliasesCsv: String) -> Unit,
+    onSelectAiMode: (AiEngineMode) -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onSeedDemo: () -> Unit,
+    onNavigateBack: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var editingPerson by remember { mutableStateOf<PersonDocument?>(null) }
+    var isAddingNewPerson by remember { mutableStateOf(false) }
+
+    val sortedPersons = remember(persons) {
+        persons.sortedWith(
+            compareByDescending<PersonDocument> { it.relationshipToUser.equals("Self", ignoreCase = true) }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (selectedTab == 0) {
+                FloatingActionButton(onClick = { isAddingNewPerson = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add person")
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("People (${sortedPersons.size})") }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("App") }
+                )
+            }
+
+            when (selectedTab) {
+                0 -> PeopleSettingsTab(
+                    persons = sortedPersons,
+                    onEditPerson = { editingPerson = it }
+                )
+                1 -> AppSettingsTab(
+                    aiEngineMode = aiEngineMode,
+                    geminiApiKey = geminiApiKey,
+                    onSelectAiMode = onSelectAiMode,
+                    onSaveApiKey = onSaveApiKey,
+                    onSeedDemo = {
+                        onSeedDemo()
+                        onNavigateBack()
+                    }
+                )
+            }
+        }
+    }
+
+    if (editingPerson != null || isAddingNewPerson) {
+        PersonProfileEditDialog(
+            person = editingPerson,
+            onSave = { name, relationship, picPath, aliasesCsv ->
+                onSavePersonProfile(editingPerson?.id, name, relationship, picPath, aliasesCsv)
+                editingPerson = null
+                isAddingNewPerson = false
+            },
+            onDismiss = {
+                editingPerson = null
+                isAddingNewPerson = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun PeopleSettingsTab(
+    persons: List<PersonDocument>,
+    onEditPerson: (PersonDocument) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Configure your own profile and every person detected in your attention activities.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        items(persons, key = { it.id }) { person ->
+            val isSelf = person.relationshipToUser.equals("Self", ignoreCase = true)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onEditPerson(person) },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isSelf) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.surface
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PersonAvatar(
+                        name = person.name,
+                        profilePicPath = person.profilePic,
+                        colorHex = person.colorHex,
+                        size = 48.dp
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = person.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val badgeText = if (isSelf) "You" else person.relationshipToUser
+                            if (badgeText.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        val displayAliases = person.aliases.filterNot { it in setOf("self", "me", "myself", "i") }
+                        if (displayAliases.isNotEmpty()) {
+                            Text(
+                                text = "Voice aliases: ${displayAliases.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (!isSelf && person.relationshipToUser.isBlank()) {
+                            Text(
+                                text = "Tap to set relationship or photo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = { onEditPerson(person) }) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Edit ${person.name}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(64.dp)) }
+    }
+}
+
+@Composable
+private fun AppSettingsTab(
+    aiEngineMode: AiEngineMode,
+    geminiApiKey: String,
+    onSelectAiMode: (AiEngineMode) -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onSeedDemo: () -> Unit
+) {
+    val context = LocalContext.current
+    var apiKeyDraft by remember(geminiApiKey) { mutableStateOf(geminiApiKey) }
+    var savedBanner by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "AI Model Engine",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = aiEngineMode == AiEngineMode.ON_DEVICE_NANO,
+                            onClick = { onSelectAiMode(AiEngineMode.ON_DEVICE_NANO) },
+                            label = { Text("On-Device Nano") }
+                        )
+                        FilterChip(
+                            selected = aiEngineMode == AiEngineMode.CLOUD_FLASH_LITE,
+                            onClick = { onSelectAiMode(AiEngineMode.CLOUD_FLASH_LITE) },
+                            label = { Text("Cloud Flash-Lite") }
+                        )
+                    }
+                    Text(
+                        text = if (aiEngineMode == AiEngineMode.ON_DEVICE_NANO) {
+                            "Uses Samsung S26 on-device Gemini Nano (no API key, free, offline)."
+                        } else {
+                            "Uses Cloud gemini-3.5-flash-lite (free tier on AI Studio, best Cantonese + English accuracy)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Gemini API Key (Cloud Mode)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = apiKeyDraft,
+                            onValueChange = {
+                                apiKeyDraft = it
+                                savedBanner = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            placeholder = { Text("Paste Gemini API Key") }
+                        )
+                        Button(onClick = {
+                            onSaveApiKey(apiKeyDraft)
+                            savedBanner = true
+                        }) {
+                            Text("Save")
+                        }
+                    }
+                    if (savedBanner) {
+                        Text(
+                            text = "API key saved.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                                runCatching { context.startActivity(intent) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Get Free API Key")
+                        }
+                        OutlinedButton(
+                            onClick = onSeedDemo,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Load Sample Day")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonProfileEditDialog(
+    person: PersonDocument?,
+    onSave: (name: String, relationship: String, profilePicPath: String?, aliasesCsv: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val isSelf = person?.relationshipToUser.equals("Self", ignoreCase = true)
+
+    var nameDraft by remember(person?.id) { mutableStateOf(person?.name ?: "") }
+    var relationshipDraft by remember(person?.id) { mutableStateOf(person?.relationshipToUser ?: "") }
+    var profilePicDraft by remember(person?.id) { mutableStateOf(person?.profilePic) }
+    var aliasesDraft by remember(person?.id) {
+        val visibleAliases = (person?.aliases ?: emptyList()).filterNot { it in setOf("self", "me", "myself", "i") }
+        mutableStateOf(visibleAliases.joinToString(", "))
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val key = person?.id ?: "person"
+            profilePicDraft = copyPickedAvatarToLocalStorage(context, uri, key)
+        }
+    }
+
+    val relationshipPresets = listOf("Spouse", "Son", "Daughter", "Parent", "Friend", "Colleague")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (person == null) "Add Person" else if (isSelf) "Edit Your Profile" else "Edit ${person.name}") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier.clickable { imagePicker.launch("image/*") },
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    PersonAvatar(
+                        name = nameDraft.ifBlank { "?" },
+                        profilePicPath = profilePicDraft,
+                        colorHex = person?.colorHex ?: 0xFF3B82F6L,
+                        size = 76.dp
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.CameraAlt,
+                                contentDescription = "Pick photo",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (profilePicDraft != null) {
+                    TextButton(onClick = { profilePicDraft = null }) {
+                        Text("Remove Photo")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!isSelf) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        relationshipPresets.forEach { preset ->
+                            FilterChip(
+                                selected = relationshipDraft.equals(preset, ignoreCase = true),
+                                onClick = { relationshipDraft = preset },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = relationshipDraft,
+                        onValueChange = { relationshipDraft = it },
+                        label = { Text("Relationship to you") },
+                        placeholder = { Text("e.g. Son, Spouse, Colleague") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = aliasesDraft,
+                    onValueChange = { aliasesDraft = it },
+                    label = { Text("Voice Aliases (optional, comma-separated)") },
+                    placeholder = { Text("e.g. barbie") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(nameDraft, if (isSelf) "Self" else relationshipDraft, profilePicDraft, aliasesDraft) },
+                enabled = nameDraft.isNotBlank()
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

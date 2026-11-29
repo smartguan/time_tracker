@@ -109,8 +109,10 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         Triple(emptyList(), false, null)
     )
 
-    private val _logFilter = MutableStateFlow("ALL" to "")
-    val logFilter: StateFlow<Pair<String, String>> = _logFilter.asStateFlow()
+    private val _hasCompletedOnboarding = MutableStateFlow(
+        prefs.getBoolean("onboarding_completed", false)
+    )
+    val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
     val allPersons: StateFlow<List<PersonDocument>> = store.observePersons()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -119,10 +121,6 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentActivities: StateFlow<List<AttentionActivityDocument>> = store.observeRecentCompletedActivities(30)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val filteredLogs: StateFlow<List<AppLogEntity>> = _logFilter
-        .flatMapLatest { (level, query) -> store.observeLogs(level = level, query = query, limit = 200) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val windowActivitiesFlow = _windowConfig.flatMapLatest { cfg ->
@@ -594,19 +592,87 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- Settings & Logs ---
+    // --- FRE Onboarding & People Profiles ---
+    fun completeOnboarding(userName: String, profilePicPath: String?) {
+        val trimmed = userName.trim().ifBlank { "Self" }
+        viewModelScope.launch {
+            val existingSelf = store.getPersons().firstOrNull {
+                it.relationshipToUser.equals("Self", ignoreCase = true)
+            }
+            val selfPerson = (existingSelf ?: PersonDocument(
+                name = trimmed,
+                relationshipToUser = "Self",
+                colorHex = 0xFF3B82F6L
+            )).copy(
+                name = trimmed,
+                relationshipToUser = "Self",
+                profilePic = profilePicPath ?: existingSelf?.profilePic,
+                aliases = ((existingSelf?.aliases ?: emptyList()) + listOf("self", "me", "myself", "i"))
+                    .map { it.lowercase(Locale.ROOT) }
+                    .distinct()
+            )
+            store.upsertPerson(selfPerson)
+            prefs.edit().putBoolean("onboarding_completed", true).apply()
+            _hasCompletedOnboarding.value = true
+            logger.info("Onboarding", "Completed FRE onboarding", mapOf("selfName" to trimmed))
+        }
+    }
+
+    fun savePersonProfile(
+        personId: String?,
+        name: String,
+        relationshipToUser: String,
+        profilePicPath: String?,
+        aliasesCsv: String
+    ) {
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) return
+        val parsedAliases = aliasesCsv.split(",")
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        viewModelScope.launch {
+            val all = store.getPersons()
+            val existing = personId?.let { id -> all.firstOrNull { it.id == id } }
+            val palette = listOf(
+                0xFFEC4899L, 0xFF3B82F6L, 0xFF10B981L, 0xFFF59E0BL,
+                0xFF8B5CF6L, 0xFF06B6D4L, 0xFF6366F1L, 0xFFF97316L
+            )
+            val isSelf = existing?.relationshipToUser.equals("Self", ignoreCase = true) ||
+                relationshipToUser.equals("Self", ignoreCase = true)
+            val finalAliases = if (isSelf) {
+                (parsedAliases + listOf("self", "me", "myself", "i")).distinct()
+            } else {
+                parsedAliases
+            }
+
+            val updated = if (existing != null) {
+                existing.copy(
+                    name = trimmedName,
+                    relationshipToUser = if (isSelf) "Self" else relationshipToUser.trim(),
+                    profilePic = profilePicPath,
+                    aliases = finalAliases
+                )
+            } else {
+                PersonDocument(
+                    name = trimmedName,
+                    relationshipToUser = relationshipToUser.trim(),
+                    profilePic = profilePicPath,
+                    aliases = finalAliases,
+                    colorHex = palette[all.size % palette.size]
+                )
+            }
+            store.upsertPerson(updated)
+            logger.info("People", "Saved person profile", mapOf("id" to updated.id, "name" to updated.name))
+        }
+    }
+
+    // --- App Settings ---
     fun saveGeminiApiKey(key: String) {
         prefs.edit().putString("gemini_api_key", key.trim()).apply()
         _geminiApiKey.value = key.trim()
         logger.info("Settings", "Updated Gemini API key", mapOf("configured" to key.isNotBlank()))
-    }
-
-    fun setLogFilter(level: String, query: String) {
-        _logFilter.value = level to query
-    }
-
-    fun clearLogs() {
-        viewModelScope.launch { store.clearLogs() }
     }
 
     fun seedDemoDay() {

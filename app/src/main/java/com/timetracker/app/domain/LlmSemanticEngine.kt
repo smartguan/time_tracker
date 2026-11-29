@@ -386,8 +386,10 @@ class LlmSemanticEngine(
         val resolved = mutableListOf<PersonDocument>()
 
         for (rawName in normalizedNames) {
+            val isSelfRef = rawName.equals("Self", ignoreCase = true)
             val match = existing.firstOrNull { person ->
-                person.name.equals(rawName, ignoreCase = true) ||
+                (isSelfRef && person.relationshipToUser.equals("Self", ignoreCase = true)) ||
+                    person.name.equals(rawName, ignoreCase = true) ||
                     person.aliases.any { it.equals(rawName, ignoreCase = true) }
             }
             if (match != null) {
@@ -411,13 +413,16 @@ class LlmSemanticEngine(
 
     /**
      * Removes any PersonDocument in `persons.json` that is no longer referenced by any
-     * AttentionActivityDocument (active or completed).
+     * AttentionActivityDocument (active or completed), while always preserving the user's own Self profile.
      */
     suspend fun pruneUnreferencedPersons(): Int {
         val allPersons = store.getPersons()
         if (allPersons.isEmpty()) return 0
         val referencedIds = store.getActivities().flatMap { it.personIds }.toSet()
-        val orphanIds = allPersons.map { it.id }.filter { it !in referencedIds }.toSet()
+        val orphanIds = allPersons
+            .filter { !it.relationshipToUser.equals("Self", ignoreCase = true) && it.id !in referencedIds }
+            .map { it.id }
+            .toSet()
         if (orphanIds.isNotEmpty()) {
             store.deletePersonsByIds(orphanIds)
             logger.info("PersonStore", "Pruned unreferenced persons", mapOf("removedCount" to orphanIds.size))
