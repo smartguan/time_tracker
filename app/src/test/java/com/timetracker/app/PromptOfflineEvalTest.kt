@@ -38,7 +38,13 @@ class PromptOfflineEvalTest {
     fun offlinePromptGuardrails_andGoldenDatasetSchema() {
         val golden = loadGoldenJson()
         val cases = golden.getJSONArray("cases")
-        assertTrue("Golden dataset must contain at least 20 cases", cases.length() >= 20)
+        assertTrue("Golden dataset must contain at least 30 cases (currently ${cases.length()})", cases.length() >= 30)
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            assertTrue("Case $i must have non-blank id", c.getString("id").isNotBlank())
+            assertTrue("Case $i must have non-blank input", c.getString("input").isNotBlank())
+            VoiceIntent.valueOf(c.getString("expectedIntent"))
+        }
 
         val engine = LlmSemanticEngine(InMemoryAttentionStore())
         val samplePrompt = engine.buildClassificationPrompt(
@@ -80,7 +86,9 @@ class PromptOfflineEvalTest {
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
             val input = c.getString("input")
-            val existingPersons = presetPersons(c.optString("existingTreePreset", ""))
+            val existingPersons = presetPersons(
+                c.optString("existingTreePreset", "").ifBlank { c.optString("activeSessionPreset", "") }
+            )
             val activeActivities = presetActives(c.optString("activeSessionPreset", ""))
 
             val result = engine.interpretUtterance(
@@ -170,7 +178,16 @@ class PromptOfflineEvalTest {
 
     private fun presetPersons(preset: String): List<PersonDocument> = when (preset) {
         "WITH_BABY_FEEDING" -> listOf(PersonDocument(id = "p-baby", name = "Baby", relationshipToUser = "Child"))
-        "ACTIVE_BOBBY_BALLPIT" -> listOf(PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son"))
+        "WITH_BOBBY_ALIAS_BARBIE" -> listOf(
+            PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son", aliases = listOf("barbie")),
+            PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self", aliases = listOf("self", "me", "myself", "i"))
+        )
+        "ACTIVE_BOBBY_BALLPIT", "ACTIVE_BOBBY_DRIVING_LEGOLAND", "ACTIVE_BOBBY_DRIVING_SCHOOL" -> listOf(
+            PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son")
+        )
+        "ACTIVE_SELF_SHOWER" -> listOf(
+            PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self", aliases = listOf("self", "me", "myself", "i"))
+        )
         "MULTI_ACTIVE_3" -> listOf(
             PersonDocument(id = "p-wife", name = "Wife", relationshipToUser = "Spouse"),
             PersonDocument(id = "p-self", name = "Self", relationshipToUser = "Self"),
@@ -196,6 +213,15 @@ class PromptOfflineEvalTest {
             AttentionActivityDocument("601", listOf("p-wife"), "Buying", "Dinner", "買緊晚餐畀我太太", fixedNow.minusMinutes(5).toInstant().toEpochMilli(), null, zone.id),
             AttentionActivityDocument("602", listOf("p-self"), "Restroom", "Pooping", "去廁所", fixedNow.minusMinutes(10).toInstant().toEpochMilli(), null, zone.id),
             AttentionActivityDocument("603", listOf("p-bobby"), "Playing", "Minecraft", "Playing Minecraft with Bobby", fixedNow.minusMinutes(20).toInstant().toEpochMilli(), null, zone.id)
+        )
+        "ACTIVE_BOBBY_DRIVING_LEGOLAND" -> listOf(
+            AttentionActivityDocument("701", listOf("p-bobby"), "Driving", "Legoland", "開車帶bobby去legoland玩", fixedNow.minusMinutes(65).toInstant().toEpochMilli(), null, zone.id)
+        )
+        "ACTIVE_BOBBY_DRIVING_SCHOOL" -> listOf(
+            AttentionActivityDocument("702", listOf("p-bobby"), "Driving", "School", "Driving Bobby to school", fixedNow.minusMinutes(18).toInstant().toEpochMilli(), null, zone.id)
+        )
+        "ACTIVE_SELF_SHOWER" -> listOf(
+            AttentionActivityDocument("703", listOf("p-self"), "Showering", "Shower", "沖涼", fixedNow.minusMinutes(12).toInstant().toEpochMilli(), null, zone.id)
         )
         else -> emptyList()
     }

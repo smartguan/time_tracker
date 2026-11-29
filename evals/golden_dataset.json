@@ -202,6 +202,96 @@
       "acceptedActions": ["Playing", "Gaming"],
       "forbiddenActions": ["Doing", "General"],
       "detailKeywords": ["minecraft"]
+    },
+    {
+      "id": "unseen_cantonese_driving_legoland_bobby",
+      "input": "開車帶bobby去legoland玩",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby"],
+      "forbiddenPeople": ["Self", "Bobby & Self"],
+      "acceptedActions": ["Driving", "Commuting", "Going", "Traveling"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["legoland"]
+    },
+    {
+      "id": "unseen_cantonese_arrived_legoland_asr_end",
+      "input": "我哋到咗呢個靚啦",
+      "activeSessionPreset": "ACTIVE_BOBBY_DRIVING_LEGOLAND",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 701
+    },
+    {
+      "id": "unseen_english_dropped_off_school_end",
+      "input": "Just dropped Bobby off at school",
+      "activeSessionPreset": "ACTIVE_BOBBY_DRIVING_SCHOOL",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 702
+    },
+    {
+      "id": "unseen_cantonese_shower_self",
+      "input": "沖涼",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Showering", "Bathing", "Shower"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["shower", "bath"]
+    },
+    {
+      "id": "unseen_english_out_of_shower_end",
+      "input": "Just got out of the shower",
+      "activeSessionPreset": "ACTIVE_SELF_SHOWER",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 703
+    },
+    {
+      "id": "unseen_english_multi_people_chloe_bobby_no_self",
+      "input": "Taking Chloe and Bobby to the zoo",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby & Chloe"],
+      "forbiddenPeople": ["Self", "Bobby & Chloe & Self"],
+      "acceptedActions": ["Visiting", "Outing", "Trip", "Going", "Taking"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["zoo"]
+    },
+    {
+      "id": "unseen_cantonese_grocery_shopping_costco",
+      "input": "去Costco買餸",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self", "Family"],
+      "acceptedActions": ["Shopping", "Buying", "Grocery Shopping"],
+      "forbiddenActions": ["Cooking", "Doing", "General"],
+      "detailKeywords": ["costco", "grocer", "food"]
+    },
+    {
+      "id": "unseen_english_phonetic_alias_barbie_to_bobby",
+      "input": "Reading bedtime story to Barbie",
+      "existingTreePreset": "WITH_BOBBY_ALIAS_BARBIE",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby"],
+      "forbiddenPeople": ["Barbie", "Self"],
+      "acceptedActions": ["Reading", "Storytime", "Bedtime"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["story", "bedtime", "read"]
+    },
+    {
+      "id": "unseen_mandarin_meeting_work_self",
+      "input": "開會討論Q4計劃",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "forbiddenPeople": ["Work Team", "Company", "General"],
+      "acceptedActions": ["Meeting", "Work", "Working", "Discussing"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["q4", "plan", "meeting"]
+    },
+    {
+      "id": "unseen_cantonese_range_lunch_with_wife",
+      "input": "頭先同老婆食咗45分鐘lunch",
+      "expectedIntent": "COMPLETE_RANGE",
+      "acceptedPeople": ["Wife"],
+      "forbiddenPeople": ["Self", "Wife & Self"],
+      "acceptedActions": ["Eating", "Dining", "Lunch"],
+      "forbiddenActions": ["Cooking", "Doing", "General"],
+      "detailKeywords": ["lunch", "meal"]
     }
   ]
 }
