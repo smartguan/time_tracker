@@ -17,6 +17,7 @@ import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.domain.TimeWindowPreset
 import com.timetracker.app.domain.VoiceIntent
 import com.timetracker.app.domain.WindowAnalytics
+import com.timetracker.app.voice.VoiceLanguage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -100,6 +101,12 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             .getOrDefault(AiEngineMode.ON_DEVICE_NANO)
     )
     val aiEngineMode: StateFlow<AiEngineMode> = _aiEngineMode.asStateFlow()
+
+    private val _voiceLanguage = MutableStateFlow(
+        runCatching { VoiceLanguage.valueOf(prefs.getString("voice_language", VoiceLanguage.AUTO.name)!!) }
+            .getOrDefault(VoiceLanguage.AUTO)
+    )
+    val voiceLanguage: StateFlow<VoiceLanguage> = _voiceLanguage.asStateFlow()
 
     private val _aiRecommendations = MutableStateFlow<Triple<List<RecommendationItem>, Boolean, String?>>(
         Triple(emptyList(), false, null)
@@ -188,6 +195,12 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         prefs.edit().putString("ai_engine_mode", mode.name).apply()
         _aiEngineMode.value = mode
         logger.info("Settings", "Switched AI engine mode", mapOf("mode" to mode.name))
+    }
+
+    fun setVoiceLanguage(language: VoiceLanguage) {
+        prefs.edit().putString("voice_language", language.name).apply()
+        _voiceLanguage.value = language
+        logger.info("Settings", "Switched voice language", mapOf("language" to language.name))
     }
 
     fun parseTranscript(transcript: String) {

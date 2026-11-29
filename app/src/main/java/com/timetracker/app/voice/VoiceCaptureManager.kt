@@ -2,6 +2,7 @@ package com.timetracker.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,13 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.timetracker.app.logging.TelemetryLogger
 import java.util.Locale
+
+enum class VoiceLanguage(val label: String, val bcp47: String?) {
+    AUTO("Auto", null),
+    CANTONESE("粵語", "yue-Hant-HK"),
+    MANDARIN("中文", "zh-CN"),
+    ENGLISH("EN", "en-US")
+}
 
 class VoiceCaptureManager(
     private val context: Context,
@@ -26,6 +34,7 @@ class VoiceCaptureManager(
     }
 
     fun startListening(
+        language: VoiceLanguage = VoiceLanguage.AUTO,
         onPartial: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -38,10 +47,11 @@ class VoiceCaptureManager(
         }
 
         retriedColdStart = false
-        beginSession(onPartial, onFinalResult, onError)
+        beginSession(language, onPartial, onFinalResult, onError)
     }
 
     private fun beginSession(
+        language: VoiceLanguage,
         onPartial: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -58,14 +68,12 @@ class VoiceCaptureManager(
             override fun onEndOfSpeech() = Unit
 
             override fun onError(errorCode: Int) {
-                // On cold start (first tap), Android's RecognitionService occasionally emits
-                // ERROR_CLIENT (5) or ERROR_RECOGNIZER_BUSY (8) while binding; retry once smoothly.
                 if (!retriedColdStart && (errorCode == SpeechRecognizer.ERROR_CLIENT || errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
                     retriedColdStart = true
                     logger.info("VoiceCapture", "Cold-start recognizer bounce detected; retrying once", mapOf("code" to errorCode))
                     runCatching { speechRecognizer.cancel() }
                     mainHandler.postDelayed({
-                        beginSession(onPartial, onFinalResult, onError)
+                        beginSession(language, onPartial, onFinalResult, onError)
                     }, 250L)
                     return
                 }
@@ -79,7 +87,7 @@ class VoiceCaptureManager(
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     .orEmpty()
-                logger.info("VoiceCapture", "Final transcript received", mapOf("text" to spoken))
+                logger.info("VoiceCapture", "Final transcript received", mapOf("text" to spoken, "lang" to language.name))
                 if (spoken.isNotBlank()) onFinalResult(spoken) else onError("No speech recognized.")
             }
 
@@ -94,15 +102,29 @@ class VoiceCaptureManager(
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
 
-        val localeTag = Locale.getDefault().toLanguageTag()
+        val primaryLocale = language.bcp47 ?: Locale.getDefault().toLanguageTag()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, primaryLocale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, primaryLocale)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
+            // Enable Android 14+ automatic multilingual switching (English / Cantonese / Mandarin)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                putExtra(
+                    RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                    RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+                )
+                if (language == VoiceLanguage.AUTO) {
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                        arrayListOf("en-US", "yue-Hant-HK", "zh-CN")
+                    )
+                }
+            }
         }
-        logger.trace("VoiceCapture", "Starting speech recognition", mapOf("locale" to localeTag))
+        logger.trace("VoiceCapture", "Starting speech recognition", mapOf("language" to language.name, "locale" to primaryLocale))
         speechRecognizer.startListening(intent)
     }
 

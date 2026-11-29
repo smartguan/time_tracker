@@ -37,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ import com.timetracker.app.data.local.ActivityNodeEntity
 import com.timetracker.app.data.local.TimeEntryEntity
 import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.ui.RecordUiState
+import com.timetracker.app.voice.VoiceLanguage
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -71,9 +73,11 @@ import java.util.Locale
 fun RecordScreen(
     state: RecordUiState,
     aiEngineLabel: String,
+    voiceLanguage: VoiceLanguage,
     activeEntries: List<TimeEntryEntity>,
     recentEntries: List<TimeEntryEntity>,
     allNodes: List<ActivityNodeEntity>,
+    onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMic: () -> Unit,
     onManualInputChanged: (String) -> Unit,
@@ -208,7 +212,20 @@ fun RecordScreen(
                         onClick = onOpenSettings,
                         label = { Text("${zone.id} • $aiEngineLabel") }
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VoiceLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = voiceLanguage == lang,
+                                onClick = { onSelectVoiceLanguage(lang) },
+                                label = { Text(lang.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
 
                     Box(contentAlignment = Alignment.Center) {
                         if (state.isListening) {

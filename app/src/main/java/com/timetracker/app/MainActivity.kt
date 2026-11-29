@@ -69,6 +69,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     val logFilter by vm.logFilter.collectAsState()
     val geminiApiKey by vm.geminiApiKey.collectAsState()
     val aiEngineMode by vm.aiEngineMode.collectAsState()
+    val voiceLanguage by vm.voiceLanguage.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLogsSettings by remember { mutableStateOf(false) }
@@ -81,6 +82,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     fun startVoiceCapture() {
         vm.setListening(true)
         voiceManager.startListening(
+            language = voiceLanguage,
             onPartial = { vm.onPartialTranscript(it) },
             onFinalResult = { vm.parseTranscript(it) },
             onError = { err ->
@@ -136,9 +138,11 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                 0 -> RecordScreen(
                     state = recordState,
                     aiEngineLabel = aiEngineMode.label,
+                    voiceLanguage = voiceLanguage,
                     activeEntries = activeEntries,
                     recentEntries = recentEntries,
                     allNodes = allNodes,
+                    onSelectVoiceLanguage = vm::setVoiceLanguage,
                     onOpenSettings = { showLogsSettings = true },
                     onToggleMic = {
                         if (recordState.isListening) {
