@@ -419,8 +419,9 @@ private fun AnimatedDonutChart(slices: List<CategorySlice>, totalLabel: String, 
             Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
                 var startAngle = -90f
                 val strokeWidth = 26.dp.toPx()
+                val totalPct = slices.sumOf { it.percentage.toDouble() }.toFloat().coerceAtLeast(0.0001f)
                 slices.forEach { slice ->
-                    val sweep = slice.percentage * 360f * sweepProgress
+                    val sweep = (slice.percentage / totalPct) * 360f * sweepProgress
                     drawArc(
                         color = Color(slice.colorHex),
                         startAngle = startAngle,

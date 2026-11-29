@@ -395,12 +395,15 @@ class LlmSemanticEngine(
             if (match != null) {
                 if (resolved.none { it.id == match.id }) resolved.add(match)
             } else {
+                val usedColors = existing.map { it.colorHex }.toSet()
+                val nextColor = dynamicPalette.firstOrNull { it !in usedColors }
+                    ?: dynamicPalette[existing.size % dynamicPalette.size]
                 val created = PersonDocument(
                     name = rawName,
                     relationshipToUser = inferRelationship(rawName),
                     profilePic = null,
                     aliases = emptyList(),
-                    colorHex = dynamicPalette[existing.size % dynamicPalette.size]
+                    colorHex = nextColor
                 )
                 store.upsertPerson(created)
                 existing.add(created)

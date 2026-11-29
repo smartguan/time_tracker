@@ -72,19 +72,19 @@ class TimeTrackerDomainTest {
     }
 
     @Test
-    fun analyticsAndRecommendations_project3LevelUxTreeAndSplitMultiPeopleEvenly() {
+    fun analyticsAndRecommendations_attributesFullDurationToAllParticipatingPeople() {
         val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son", colorHex = 0xFFEC4899L)
-        val self = PersonDocument(id = "p-self", name = "Self", relationshipToUser = "Self", colorHex = 0xFF3B82F6L)
+        val self = PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self", colorHex = 0xFF3B82F6L)
         val persons = listOf(bobby, self)
 
         val activities = listOf(
-            // 20m Cooking Breakfast for Bobby & Self => 10m Bobby + 10m Self
+            // 20m Eating Breakfast for Bobby & Seth => full 20m for Bobby AND full 20m for Seth
             AttentionActivityDocument(
                 id = "a-1",
                 personIds = listOf(bobby.id, self.id),
-                actionType = "Cooking",
+                actionType = "Eating",
                 details = "Breakfast",
-                originalUtterance = "Cooking breakfast for myself and Bobby",
+                originalUtterance = "同bobby一齊食早餐",
                 startTimestampUtc = fixedNow.withHour(8).withMinute(0).toInstant().toEpochMilli(),
                 endTimestampUtc = fixedNow.withHour(8).withMinute(20).toInstant().toEpochMilli(),
                 zoneId = testZone.id
@@ -120,10 +120,10 @@ class TimeTrackerDomainTest {
         assertEquals(3, analytics.sessionCount)
         assertEquals(2, analytics.treeBranches.size)
 
-        val selfBranch = analytics.treeBranches.first { it.name == "Self" }
+        val selfBranch = analytics.treeBranches.first { it.name == "Seth" }
         val bobbyBranch = analytics.treeBranches.first { it.name == "Bobby" }
-        assertEquals(130L, selfBranch.totalMinutes) // 120m Work + 10m Breakfast
-        assertEquals(40L, bobbyBranch.totalMinutes) // 30m Sleeping + 10m Breakfast
+        assertEquals(140L, selfBranch.totalMinutes) // 120m Work + full 20m Breakfast
+        assertEquals(50L, bobbyBranch.totalMinutes) // 30m Sleeping + full 20m Breakfast
         assertEquals(2, selfBranch.actions.size)
         assertEquals(2, bobbyBranch.actions.size)
 

@@ -114,8 +114,8 @@ object TimeWindowAnalytics {
 
     /**
      * Pure UX projection: groups flat AttentionActivityDocuments into the 3-level
-     * Attention Tree (Person -> Action -> Details) and splits multi-person activities
-     * evenly across each served person with zero double-counting.
+     * Attention Tree (Person -> Action -> Details). Every participating person receives
+     * the full duration of the activity (attention was given to all participants).
      */
     fun analyze(
         activities: List<AttentionActivityDocument>,
@@ -144,18 +144,14 @@ object TimeWindowAnalytics {
         val attributedItems = activities.flatMap { act ->
             val resolvedPersons = act.personIds.mapNotNull { personById[it] }
                 .ifEmpty { listOf(PersonDocument(id = "self", name = "Self", relationshipToUser = "Self")) }
-            val count = resolvedPersons.size
-            val baseMins = act.durationMinutes / count
-            val remainder = (act.durationMinutes % count).toInt()
-            resolvedPersons.mapIndexed { idx, person ->
-                val share = baseMins + if (idx < remainder) 1L else 0L
+            resolvedPersons.map { person ->
                 AttributedItem(
                     personId = person.id,
                     personName = person.name,
                     colorHex = person.colorHex,
                     actionType = act.actionType,
                     details = act.details,
-                    attributedMinutes = share
+                    attributedMinutes = act.durationMinutes
                 )
             }
         }
