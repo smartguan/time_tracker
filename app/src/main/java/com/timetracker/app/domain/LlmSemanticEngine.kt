@@ -315,7 +315,7 @@ class LlmSemanticEngine(
               * Reuse existing person names from KNOWN PERSONS when a name or alias matches (e.g. if "barbie" is an alias for "Bobby", output "Bobby").
             - actionType: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Cooking", "Sleeping", "Feeding", "Coding", "Walking").
               * Stay faithful to what the user actually did—NEVER substitute a different action (buying food is "Buying", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
-              * NEVER use empty filler verbs like "Doing", "Making", or "Having" (e.g. "做公司d野" is "Work", NOT "Doing").
+              * NEVER use empty filler verbs like "Doing", "Making", "Going", or "Having" (e.g. "做公司d野" is "Work", NOT "Doing"; "去廁所" is "Restroom", NOT "Going").
             - details: SHORT specific detail (1-4 words, e.g. "Company tasks", "Ball pit", "Breakfast", "Dinner", "Sleep").
 
             STRICT RULES:

@@ -134,7 +134,7 @@ class StartEndConsolidationEvalTest {
     }
 
     @Test
-    fun liveLlmMultiTurnConsolidationEval_whenApiKeyProvided() = runTest {
+    fun liveLlmMultiTurnConsolidationEval_whenApiKeyProvided() = runTest(timeout = kotlin.time.Duration.parse("15m")) {
         val apiKey = System.getenv("GEMINI_API_KEY").orEmpty().trim()
         if (apiKey.isBlank()) {
             println("[ConsolidationEval] GEMINI_API_KEY not set — skipping live multi-turn scoring (offline state-machine PASSED).")
@@ -158,6 +158,7 @@ class StartEndConsolidationEvalTest {
             var scenarioError: String? = null
 
             for (stepIdx in 0 until steps.length()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(1500) }
                 val step = steps.getJSONObject(stepIdx)
                 val stepTime = baseTime.plusMinutes(step.getLong("offsetMinutes"))
                 val input = step.getString("input")

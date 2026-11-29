@@ -67,7 +67,7 @@ class PromptOfflineEvalTest {
     }
 
     @Test
-    fun liveLlmGoldenEval_whenApiKeyProvided() = runTest {
+    fun liveLlmGoldenEval_whenApiKeyProvided() = runTest(timeout = kotlin.time.Duration.parse("10m")) {
         val apiKey = System.getenv("GEMINI_API_KEY").orEmpty().trim()
         if (apiKey.isBlank()) {
             println("[PromptEval] GEMINI_API_KEY not set — skipping live LLM scoring (offline guardrails PASSED).")
@@ -83,6 +83,7 @@ class PromptOfflineEvalTest {
         val failures = mutableListOf<String>()
 
         for (i in 0 until cases.length()) {
+            if (i > 0) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(1500) }
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
             val input = c.getString("input")
