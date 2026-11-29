@@ -1,0 +1,111 @@
+{
+  "version": "1.0",
+  "description": "Golden dataset for offline evaluation of Attention Tracker parsing & 3-level Attention Tree classification prompt (Level 1 People -> Level 2 Action -> Level 3 Short Details).",
+  "minPassRate": 0.90,
+  "cases": [
+    {
+      "id": "cantonese_bobby_ballpit",
+      "input": "我同Bobby去波波池玩",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby", "Son"],
+      "acceptedActions": ["Playing", "Play"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["ball pit", "波波池", "play"]
+    },
+    {
+      "id": "mixed_en_cantonese_ballpit",
+      "input": "I play with Bobby in波波池",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby", "Son"],
+      "acceptedActions": ["Playing", "Play"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["ball pit", "波波池"]
+    },
+    {
+      "id": "cantonese_buy_dinner_wife",
+      "input": "買緊晚餐畀我太太",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Wife"],
+      "acceptedActions": ["Buying", "Shopping", "Getting", "Purchasing"],
+      "forbiddenActions": ["Cooking", "Doing", "General"],
+      "detailKeywords": ["dinner", "meal", "food"]
+    },
+    {
+      "id": "cantonese_personal_sleep",
+      "input": "瞓覺",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Sleeping", "Sleep", "Resting"],
+      "forbiddenActions": ["Sleep Soothing", "Soothing", "Doing"],
+      "detailKeywords": ["sleep", "nap", "rest"]
+    },
+    {
+      "id": "cantonese_company_work",
+      "input": "做公司d野",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "forbiddenPeople": ["Work Team", "Company", "General"],
+      "acceptedActions": ["Work", "Working"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["company", "work", "project", "task", "office"]
+    },
+    {
+      "id": "english_feeding_baby",
+      "input": "feeding baby",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Baby", "Son"],
+      "acceptedActions": ["Feeding", "Feed"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["feed", "milk", "bottle", "baby", "meal"]
+    },
+    {
+      "id": "semantic_merge_baby_eating",
+      "input": "baby eating",
+      "existingTreePreset": "WITH_BABY_FEEDING",
+      "expectedIntent": "START",
+      "expectedTreeAction": "MERGE_EXISTING_LEAF",
+      "expectedMergeLeafId": 103
+    },
+    {
+      "id": "cantonese_end_active_ballpit",
+      "input": "玩完波波池了",
+      "activeSessionPreset": "ACTIVE_BOBBY_BALLPIT",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 501
+    },
+    {
+      "id": "english_end_generic_done",
+      "input": "Done",
+      "activeSessionPreset": "ACTIVE_BOBBY_BALLPIT",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 501
+    },
+    {
+      "id": "english_range_coding",
+      "input": "Deep work coding from 9am to 11am",
+      "expectedIntent": "COMPLETE_RANGE",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Coding", "Work", "Working", "Programming"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["deep work", "coding", "code"]
+    },
+    {
+      "id": "english_duration_walk",
+      "input": "Morning walk for 30 minutes",
+      "expectedIntent": "COMPLETE_RANGE",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Walking", "Exercise", "Walk"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["morning", "walk"]
+    },
+    {
+      "id": "english_cuddling_baby_sleep",
+      "input": "Cuddling baby to sleep",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Baby", "Son"],
+      "acceptedActions": ["Sleep Soothing", "Soothing", "Cuddling", "Bedtime"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["cuddling", "sleep", "sooth"]
+    }
+  ]
+}

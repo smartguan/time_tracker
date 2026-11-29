@@ -223,6 +223,66 @@ class LlmSemanticEngine(
         0xFF8B5CF6, 0xFF06B6D4, 0xFF6366F1, 0xFFF97316
     )
 
+    internal fun buildClassificationPrompt(
+        cleaned: String,
+        activeEntries: List<TimeEntryEntity>,
+        existingNodes: List<ActivityNodeEntity>,
+        localizedNow: ZonedDateTime,
+        zoneId: ZoneId,
+        locale: Locale
+    ): String {
+        val nodesById = existingNodes.associateBy { it.id }
+        val treeJson = build3LevelTreeJson(existingNodes)
+        val activeJson = JSONArray().apply {
+            activeEntries.forEach { entry ->
+                val detail = nodesById[entry.nodeId]
+                val action = detail?.parentId?.let { nodesById[it] }
+                val people = action?.parentId?.let { nodesById[it] }
+                put(JSONObject().apply {
+                    put("entryId", entry.id)
+                    put("path", listOfNotNull(people?.canonicalName, action?.canonicalName, detail?.canonicalName).joinToString(" -> "))
+                    put("rawStartTranscript", entry.rawTranscript)
+                    put("startedAtIso", Instant.ofEpochMilli(entry.startEpochMs).atZone(zoneId).toString())
+                })
+            }
+        }
+
+        return """
+            You are the semantic classifier for "Attention Tracker".
+            The user speaks Cantonese, English, Mandarin, or mixed languages.
+
+            Classify EVERY activity into a strict 3-level Attention Tree:
+            - level1People: WHOM the attention is paid for (e.g. "Self", "Bobby", "Son", "Wife", "Family", "Friends").
+              * ALWAYS use "Self" for solo personal activities, solo work/company tasks, coding, studying, exercise, or sleeping. Only use another person's name/role when the attention is directly for that specific person.
+            - level2Action: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Sleeping", "Feeding", "Coding", "Walking").
+              * Stay faithful to what the user actually did—NEVER substitute a different action (buying food is "Buying", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
+              * NEVER use empty filler verbs like "Doing", "Making", or "Having" (e.g. "做公司d野" is "Work", NOT "Doing").
+            - level3Detail: SHORT specific detail (1-4 words, e.g. "Company tasks", "Ball pit", "Dinner", "Sleep").
+
+            STRICT RULES:
+            - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
+            - Reuse existing level1People and level2Action names from EXISTING TREE ONLY when they accurately match the same person/action.
+            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME activity in different words/language.
+            - Determine intent:
+              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完", "搞掂"). Set matchedActiveEntryId from ACTIVE SESSIONS.
+              - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
+              - "START" otherwise (default for on-the-spot recording).
+
+            EXAMPLES:
+            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"Playing with Bobby at ball pit."}
+            Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Wife","level2Action":"Buying","level3Detail":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
+            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Sleeping","level3Detail":"Sleep","reasoning":"Personal sleep."}
+            Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Work","level3Detail":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
+
+            NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
+            ACTIVE SESSIONS: $activeJson
+            EXISTING TREE: $treeJson
+            USER INPUT: "$cleaned"
+
+            Reply with ONLY one valid JSON object matching the example schema.
+        """.trimIndent()
+    }
+
     suspend fun interpretUtterance(
         mode: AiEngineMode = AiEngineMode.ON_DEVICE_NANO,
         apiKey: String,
@@ -240,53 +300,7 @@ class LlmSemanticEngine(
         }
 
         val localizedNow = now.withZoneSameInstant(zoneId)
-        val nodesById = existingNodes.associateBy { it.id }
-
-        val treeJson = build3LevelTreeJson(existingNodes)
-        val activeJson = JSONArray().apply {
-            activeEntries.forEach { entry ->
-                val detail = nodesById[entry.nodeId]
-                val action = detail?.parentId?.let { nodesById[it] }
-                val people = action?.parentId?.let { nodesById[it] }
-                put(JSONObject().apply {
-                    put("entryId", entry.id)
-                    put("path", listOfNotNull(people?.canonicalName, action?.canonicalName, detail?.canonicalName).joinToString(" -> "))
-                    put("rawStartTranscript", entry.rawTranscript)
-                    put("startedAtIso", Instant.ofEpochMilli(entry.startEpochMs).atZone(zoneId).toString())
-                })
-            }
-        }
-
-        val prompt = """
-            You are the semantic classifier for "Attention Tracker".
-            The user speaks Cantonese, English, Mandarin, or mixed languages.
-
-            Classify EVERY activity into a strict 3-level Attention Tree:
-            - level1People: WHOM the attention is paid for (e.g. "Bobby", "Son", "Wife", "Self", "Family", "Work Team"). Use "Self" if it is a solo activity.
-            - level2Action: The EXACT core action/verb performed (1-2 words). Stay faithful to what the user actually did—NEVER substitute a different action (e.g. buying food is "Buying" or "Shopping", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
-            - level3Detail: SHORT specific detail (1-4 words, e.g. "Ball pit", "Dinner", "Night sleep").
-
-            STRICT RULES:
-            - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
-            - Reuse existing level1People and level2Action names from EXISTING TREE ONLY when they accurately match the same person/action.
-            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME activity in different words/language.
-            - Determine intent:
-              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完", "搞掂"). Set matchedActiveEntryId from ACTIVE SESSIONS.
-              - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
-              - "START" otherwise (default for on-the-spot recording).
-
-            EXAMPLES:
-            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby","level2Action":"Playing","level3Detail":"Ball pit","reasoning":"Playing with Bobby at ball pit."}
-            Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Wife","level2Action":"Buying","level3Detail":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
-            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Sleeping","level3Detail":"Sleep","reasoning":"Personal sleep."}
-
-            NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
-            ACTIVE SESSIONS: $activeJson
-            EXISTING TREE: $treeJson
-            USER INPUT: "$cleaned"
-
-            Reply with ONLY one valid JSON object matching the example schema.
-        """.trimIndent()
+        val prompt = buildClassificationPrompt(cleaned, activeEntries, existingNodes, localizedNow, zoneId, locale)
 
         return runCatching {
             val rawJson = transport.generateJson(mode, apiKey, prompt)
