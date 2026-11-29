@@ -164,6 +164,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     onConfirmSave = vm::savePendingRange,
                     onDismissPending = vm::dismissPending,
                     onEndActiveNow = vm::endActiveEntryNow,
+                    onDebugCopied = vm::notifyStatus,
                     onDeleteEntry = vm::deleteEntry,
                     onSeedDemo = vm::seedDemoDay
                 )

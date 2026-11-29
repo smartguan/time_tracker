@@ -29,8 +29,8 @@ interface TimeTrackerDao {
     @Query("SELECT * FROM time_entries WHERE endEpochMs IS NULL ORDER BY startEpochMs DESC")
     suspend fun getActiveEntries(): List<TimeEntryEntity>
 
-    @Query("UPDATE time_entries SET endEpochMs = :endEpochMs, rawTranscript = :updatedTranscript WHERE id = :entryId")
-    suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String)
+    @Query("UPDATE time_entries SET endEpochMs = :endEpochMs, rawTranscript = :updatedTranscript, debugTraceJson = :updatedDebugTraceJson WHERE id = :entryId")
+    suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String = "{}")
 
     @Query(
         """

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,9 +87,11 @@ fun RecordScreen(
     onConfirmSave: () -> Unit,
     onDismissPending: () -> Unit,
     onEndActiveNow: (Long) -> Unit,
+    onDebugCopied: (String) -> Unit,
     onDeleteEntry: (Long) -> Unit,
     onSeedDemo: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
     val nodeMap = allNodes.associateBy { it.id }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
@@ -486,6 +490,30 @@ fun RecordScreen(
                                 text = "\"${entry.rawTranscript}\"",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = {
+                            val prettyTrace = runCatching {
+                                org.json.JSONObject(entry.debugTraceJson).apply {
+                                    put("entryId", entry.id)
+                                    put("finalTreePath", formatNodePath(entry.nodeId))
+                                    put("rawTranscript", entry.rawTranscript)
+                                    put("startTime", startStr)
+                                    put("endTime", endStr)
+                                    put("durationMinutes", entry.durationMinutes)
+                                    put("zoneId", entry.zoneId)
+                                    put("localeTag", entry.localeTag)
+                                }.toString(2)
+                            }.getOrElse {
+                                """{"entryId":${entry.id},"finalTreePath":"${formatNodePath(entry.nodeId)}","rawTranscript":"${entry.rawTranscript}","debugTrace":${entry.debugTraceJson}}"""
+                            }
+                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(prettyTrace))
+                            onDebugCopied("Copied debug log for ${formatNodePath(entry.nodeId)}")
+                        }) {
+                            Icon(
+                                Icons.Default.BugReport,
+                                contentDescription = "Copy debug logs",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = { onDeleteEntry(entry.id) }) {

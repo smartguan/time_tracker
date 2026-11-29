@@ -46,7 +46,8 @@ data class LlmInterpretation(
     val level1People: String,
     val level2Action: String,
     val level3Detail: String,
-    val reasoning: String
+    val reasoning: String,
+    val rawLlmJson: String = ""
 )
 
 data class CategorizationOutcome(
@@ -334,7 +335,8 @@ class LlmSemanticEngine(
                 level1People = people,
                 level2Action = action,
                 level3Detail = detail,
-                reasoning = obj.optString("reasoning", "")
+                reasoning = obj.optString("reasoning", ""),
+                rawLlmJson = extractJsonObject(rawJson)
             )
 
             logger.info(

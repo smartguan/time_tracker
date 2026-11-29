@@ -57,6 +57,7 @@ data class TimeEntryEntity(
     val endEpochMs: Long? = null,
     val zoneId: String,
     val localeTag: String,
+    val debugTraceJson: String = "{}",
     val createdAtEpochMs: Long = System.currentTimeMillis()
 ) {
     val isActive: Boolean

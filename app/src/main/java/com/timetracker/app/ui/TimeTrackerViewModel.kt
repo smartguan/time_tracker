@@ -273,6 +273,20 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         runCatching {
             val outcome = app.semanticEngine.persistTreeDecision(interp, interp.activityPhrase)
+            val traceJson = org.json.JSONObject().apply {
+                put("engineMode", _aiEngineMode.value.name)
+                put("voiceLanguage", _voiceLanguage.value.bcp47 ?: _voiceLanguage.value.name)
+                put("zoneId", zone.id)
+                put("locale", locale.toLanguageTag())
+                put("startTranscript", rawTranscript)
+                put("startIso", java.time.Instant.ofEpochMilli(interp.startEpochMs).atZone(zone).toString())
+                put("startIntent", interp.intent.name)
+                put("treeAction", outcome.action.name)
+                put("finalTreePath", outcome.fullPath)
+                put("startReasoning", interp.reasoning)
+                put("startRawLlmJson", interp.rawLlmJson)
+            }.toString()
+
             dao.insertEntry(
                 TimeEntryEntity(
                     nodeId = outcome.detailNode.id,
@@ -280,7 +294,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     startEpochMs = interp.startEpochMs,
                     endEpochMs = null,
                     zoneId = zone.id,
-                    localeTag = locale.toLanguageTag()
+                    localeTag = locale.toLanguageTag(),
+                    debugTraceJson = traceJson
                 )
             )
             logger.info(
@@ -328,10 +343,24 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             ?: actives.first()
         val endMs = (interp.endEpochMs ?: System.currentTimeMillis()).coerceAtLeast(target.startEpochMs + 60_000L)
         val combinedTranscript = "${target.rawTranscript} | End: $rawTranscript"
-
-        dao.completeEntry(target.id, endMs, combinedTranscript)
-        val leafName = nodes.firstOrNull { it.id == target.nodeId }?.canonicalName ?: "Activity"
         val mins = (endMs - target.startEpochMs) / 60_000L
+
+        val updatedTrace = runCatching { org.json.JSONObject(target.debugTraceJson) }
+            .getOrElse { org.json.JSONObject() }
+            .apply {
+                put("endMethod", "voice_llm")
+                put("endTranscript", rawTranscript)
+                put("endIso", java.time.Instant.ofEpochMilli(endMs).atZone(ZoneId.systemDefault()).toString())
+                put("matchedActiveEntryId", target.id)
+                put("llmReturnedActiveEntryId", interp.matchedActiveEntryId ?: org.json.JSONObject.NULL)
+                put("activeCandidatesCount", actives.size)
+                put("endReasoning", interp.reasoning)
+                put("endRawLlmJson", interp.rawLlmJson)
+                put("durationMinutes", mins)
+            }.toString()
+
+        dao.completeEntry(target.id, endMs, combinedTranscript, updatedTrace)
+        val leafName = nodes.firstOrNull { it.id == target.nodeId }?.canonicalName ?: "Activity"
         logger.info("Record", "Completed active activity via LLM", mapOf("entryId" to target.id, "activity" to leafName, "minutes" to mins))
         _recordState.update {
             it.copy(
@@ -350,8 +379,15 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             runCatching {
                 val target = dao.getActiveEntries().firstOrNull { it.id == entryId } ?: return@launch
                 val endMs = System.currentTimeMillis().coerceAtLeast(target.startEpochMs + 60_000L)
-                dao.completeEntry(entryId, endMs, target.rawTranscript)
                 val mins = (endMs - target.startEpochMs) / 60_000L
+                val updatedTrace = runCatching { org.json.JSONObject(target.debugTraceJson) }
+                    .getOrElse { org.json.JSONObject() }
+                    .apply {
+                        put("endMethod", "manual_button")
+                        put("endIso", java.time.Instant.ofEpochMilli(endMs).atZone(ZoneId.systemDefault()).toString())
+                        put("durationMinutes", mins)
+                    }.toString()
+                dao.completeEntry(entryId, endMs, target.rawTranscript, updatedTrace)
                 logger.info("Record", "Completed active activity via End button", mapOf("entryId" to entryId, "minutes" to mins))
                 _recordState.update {
                     it.copy(statusMessage = "Completed activity (${TimeWindowAnalytics.formatDuration(mins)})", errorMessage = null)
@@ -368,14 +404,31 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             runCatching {
                 val outcome = app.semanticEngine.persistTreeDecision(interp, interp.activityPhrase)
                 val endMs = (interp.endEpochMs ?: System.currentTimeMillis()).coerceAtLeast(interp.startEpochMs + 60_000L)
+                val zone = ZoneId.systemDefault()
+                val mins = (endMs - interp.startEpochMs) / 60_000L
+                val traceJson = org.json.JSONObject().apply {
+                    put("engineMode", _aiEngineMode.value.name)
+                    put("voiceLanguage", _voiceLanguage.value.bcp47 ?: _voiceLanguage.value.name)
+                    put("zoneId", zone.id)
+                    put("startTranscript", rawTranscript)
+                    put("startIso", java.time.Instant.ofEpochMilli(interp.startEpochMs).atZone(zone).toString())
+                    put("endIso", java.time.Instant.ofEpochMilli(endMs).atZone(zone).toString())
+                    put("intent", interp.intent.name)
+                    put("treeAction", outcome.action.name)
+                    put("finalTreePath", outcome.fullPath)
+                    put("reasoning", interp.reasoning)
+                    put("rawLlmJson", interp.rawLlmJson)
+                    put("durationMinutes", mins)
+                }.toString()
                 dao.insertEntry(
                     TimeEntryEntity(
                         nodeId = outcome.detailNode.id,
                         rawTranscript = rawTranscript,
                         startEpochMs = interp.startEpochMs,
                         endEpochMs = endMs,
-                        zoneId = ZoneId.systemDefault().id,
-                        localeTag = Locale.getDefault().toLanguageTag()
+                        zoneId = zone.id,
+                        localeTag = Locale.getDefault().toLanguageTag(),
+                        debugTraceJson = traceJson
                     )
                 )
                 logger.info("Record", "Saved completed range via LLM", mapOf("path" to outcome.fullPath))
@@ -394,6 +447,10 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 _recordState.update { it.copy(errorMessage = "Save failed: ${ex.message}") }
             }
         }
+    }
+
+    fun notifyStatus(message: String) {
+        _recordState.update { it.copy(statusMessage = message, errorMessage = null) }
     }
 
     fun dismissPending() {

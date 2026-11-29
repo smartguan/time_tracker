@@ -251,10 +251,14 @@ class StartEndConsolidationEvalTest {
 
         override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(entries.filter { it.endEpochMs == null })
         override suspend fun getActiveEntries(): List<TimeEntryEntity> = entries.filter { it.endEpochMs == null }.sortedByDescending { it.startEpochMs }
-        override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String) {
+        override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String) {
             val idx = entries.indexOfFirst { it.id == entryId }
             if (idx >= 0) {
-                entries[idx] = entries[idx].copy(endEpochMs = endEpochMs, rawTranscript = updatedTranscript)
+                entries[idx] = entries[idx].copy(
+                    endEpochMs = endEpochMs,
+                    rawTranscript = updatedTranscript,
+                    debugTraceJson = updatedDebugTraceJson
+                )
             }
         }
 
