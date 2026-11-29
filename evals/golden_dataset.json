@@ -192,6 +192,16 @@
       "acceptedActions": ["Cooking", "Making Breakfast", "Preparing"],
       "forbiddenActions": ["Doing", "General"],
       "detailKeywords": ["breakfast"]
+    },
+    {
+      "id": "english_minecraft_bobby_excludes_self",
+      "input": "Playing Minecraft with Bobby",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby"],
+      "forbiddenPeople": ["Self", "Bobby & Self"],
+      "acceptedActions": ["Playing", "Gaming"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["minecraft"]
     }
   ]
 }

@@ -264,9 +264,10 @@ class LlmSemanticEngine(
             The user speaks Cantonese, English, Mandarin, or mixed languages.
 
             Extract structured fields for the user's attention activity:
-            - people: JSON array of ALL people this activity serves (e.g. ["Self"], ["Bobby"], ["Bobby", "Self"], ["Wife"]).
-              * ALWAYS use ["Self"] for solo personal activities, solo work/company tasks, coding, studying, exercise, or sleeping.
-              * MULTI-PEOPLE SUPPORT: If an activity serves MULTIPLE people (e.g. cooking breakfast for both myself and Bobby, or driving Wife and Bobby), include EVERY person in the array (e.g. ["Bobby", "Self"], ["Bobby", "Wife"]). NEVER drop a beneficiary.
+            - people: JSON array of ALL people who RECEIVE the attention (e.g. ["Self"], ["Bobby"], ["Bobby", "Self"], ["Wife"]).
+              * SOLO / IMPLICIT SELF: When NO other person is mentioned (e.g. "brushing teeth", "去廁所", "瞓覺", "做公司d野", coding, exercise), output ["Self"].
+              * EXCLUDE SELF BY DEFAULT WITH OTHERS: When another person is mentioned (e.g. "Playing Minecraft with Bobby", "我同Bobby去波波池玩", "買緊晚餐畀我太太"), ALWAYS EXCLUDE "Self" and output ONLY the other person(s) (e.g. ["Bobby"], ["Wife"]).
+              * EXPLICIT SELF + OTHERS: ONLY include "Self" alongside another person when the user EXPLICITLY says the activity is also for themselves (e.g. "for myself and Bobby", "for me and Bobby", "畀我同Bobby") -> ["Bobby", "Self"].
               * Reuse existing person names from KNOWN PERSONS when a name or alias matches (e.g. if "barbie" is an alias for "Bobby", output "Bobby").
             - actionType: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Cooking", "Sleeping", "Feeding", "Coding", "Walking").
               * Stay faithful to what the user actually did—NEVER substitute a different action (buying food is "Buying", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
@@ -281,10 +282,11 @@ class LlmSemanticEngine(
               - "START" otherwise (default for on-the-spot recording).
 
             EXAMPLES:
-            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Playing","details":"Ball pit","reasoning":"Playing with Bobby at ball pit."}
-            Input: "Cooking breakfast for myself and Bobby" -> {"intent":"START","activityPhrase":"cooking breakfast for myself and Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby","Self"],"actionType":"Cooking","details":"Breakfast","reasoning":"Cooking breakfast serves both Bobby and Self."}
+            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Playing","details":"Ball pit","reasoning":"Playing with Bobby; exclude Self because Self is not explicitly targeted."}
+            Input: "Playing Minecraft with Bobby" -> {"intent":"START","activityPhrase":"playing Minecraft with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Playing","details":"Minecraft","reasoning":"Attention is for Bobby only; exclude Self."}
+            Input: "Cooking breakfast for myself and Bobby" -> {"intent":"START","activityPhrase":"cooking breakfast for myself and Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby","Self"],"actionType":"Cooking","details":"Breakfast","reasoning":"Explicitly targets both myself and Bobby."}
             Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Wife"],"actionType":"Buying","details":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
-            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Sleeping","details":"Sleep","reasoning":"Personal sleep."}
+            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Sleeping","details":"Sleep","reasoning":"Implicit solo activity; no other person mentioned."}
             Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Work","details":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
             Input (when ACTIVE ACTIVITIES has id="act-3" Bobby Playing Minecraft): "Done playing Minecraft" -> {"intent":"END","activityPhrase":"Minecraft","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveActivityId":"act-3","people":["Bobby"],"actionType":"Playing","details":"Minecraft","reasoning":"Matches active activity id=act-3 for Minecraft."}
 

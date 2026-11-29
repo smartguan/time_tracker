@@ -52,8 +52,9 @@ class PromptOfflineEvalTest {
 
         assertTrue("Prompt must forbid General labels", samplePrompt.contains("NEVER use vague labels"))
         assertTrue("Prompt must forbid filler verbs like Doing", samplePrompt.contains("NEVER use empty filler verbs"))
-        assertTrue("Prompt must route solo work to Self", samplePrompt.contains("ALWAYS use [\"Self\"] for solo"))
-        assertTrue("Prompt must support multi-people arrays", samplePrompt.contains("MULTI-PEOPLE SUPPORT"))
+        assertTrue("Prompt must route solo activities to Self", samplePrompt.contains("SOLO / IMPLICIT SELF"))
+        assertTrue("Prompt must exclude Self by default when others are mentioned", samplePrompt.contains("ALWAYS EXCLUDE \"Self\""))
+        assertTrue("Prompt must include explicit Self + others rule", samplePrompt.contains("EXPLICIT SELF + OTHERS"))
         assertTrue("Prompt must include Cantonese solo work example", samplePrompt.contains("做公司d野"))
         assertTrue("Prompt must include Cantonese buying vs cooking example", samplePrompt.contains("買緊晚餐畀我太太"))
         assertTrue("Prompt must include Cantonese sleep example", samplePrompt.contains("瞓覺"))
