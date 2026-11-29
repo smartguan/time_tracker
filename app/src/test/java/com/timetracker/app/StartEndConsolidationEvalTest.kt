@@ -50,7 +50,7 @@ class StartEndConsolidationEvalTest {
     fun offlineConsolidationStateMachine_andMultiActivePromptGuardrails() = runTest {
         val dataset = loadDataset()
         val scenarios = dataset.getJSONArray("scenarios")
-        assertTrue("Consolidation dataset must have at least 5 scenarios", scenarios.length() >= 5)
+        assertTrue("Consolidation dataset must have at least 20 scenarios", scenarios.length() >= 20)
 
         // Verify prompt explicitly instructs multi-active END matching
         val dao = StatefulInMemoryDao()

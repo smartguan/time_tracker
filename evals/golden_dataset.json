@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "description": "Golden dataset for offline evaluation of Attention Tracker parsing & 3-level Attention Tree classification prompt (Level 1 People -> Level 2 Action -> Level 3 Short Details).",
+  "version": "1.1",
+  "description": "20-case golden dataset for offline & live evaluation of Attention Tracker parsing & 3-level Attention Tree classification prompt (Level 1 People -> Level 2 Action -> Level 3 Short Details).",
   "minPassRate": 0.90,
   "cases": [
     {
@@ -120,6 +120,60 @@
       "activeSessionPreset": "MULTI_ACTIVE_3",
       "expectedIntent": "END",
       "expectedMatchedActiveEntryId": 601
+    },
+    {
+      "id": "cantonese_restroom",
+      "input": "去廁所",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Restroom", "Bathroom", "Toilet"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["restroom", "bathroom", "toilet"]
+    },
+    {
+      "id": "cantonese_call_parents",
+      "input": "同媽咪打電話",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Mom", "Mother", "Parents", "Family"],
+      "acceptedActions": ["Calling", "Phone Call", "Talking", "Chatting"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["call", "phone", "mom", "chat"]
+    },
+    {
+      "id": "english_cooking_family_dinner",
+      "input": "Cooking dinner for the family",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Family"],
+      "acceptedActions": ["Cooking", "Cook"],
+      "forbiddenActions": ["Buying", "Doing", "General"],
+      "detailKeywords": ["dinner", "meal", "cook"]
+    },
+    {
+      "id": "cantonese_reading_book_self",
+      "input": "睇書",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Reading", "Read"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["book", "read"]
+    },
+    {
+      "id": "mixed_cantonese_gym_workout",
+      "input": "去gym做運動",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Exercise", "Workout", "Working Out", "Training"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["gym", "workout", "exercise"]
+    },
+    {
+      "id": "english_helping_bobby_homework",
+      "input": "Helping Bobby with math homework",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby", "Son"],
+      "acceptedActions": ["Tutoring", "Helping", "Teaching", "Studying", "Homework"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["math", "homework"]
     }
   ]
 }

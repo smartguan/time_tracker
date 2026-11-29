@@ -48,7 +48,7 @@ class PromptOfflineEvalTest {
     fun offlinePromptGuardrails_andGoldenDatasetSchema() {
         val golden = loadGoldenJson()
         val cases = golden.getJSONArray("cases")
-        assertTrue("Golden dataset must contain at least 10 cases", cases.length() >= 10)
+        assertTrue("Golden dataset must contain at least 20 cases", cases.length() >= 20)
 
         val engine = LlmSemanticEngine(StubDao())
         val samplePrompt = engine.buildClassificationPrompt(
