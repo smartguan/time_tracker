@@ -107,12 +107,13 @@ class GeminiHttpTransport : LlmTransport {
         if (apiKey.isBlank()) {
             throw IllegalStateException("Cloud mode selected, but no Gemini API key is set. Tap Settings → Get Free API Key.")
         }
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey.trim())
             connectTimeout = 10_000
-            readTimeout = 20_000
+            readTimeout = 25_000
             doOutput = true
         }
 
@@ -130,19 +131,29 @@ class GeminiHttpTransport : LlmTransport {
 
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val body = stream.bufferedReader().use { it.readText() }
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code !in 200..299) {
-            throw IllegalStateException("Gemini API HTTP $code: ${body.take(200)}")
+            throw IllegalStateException("Gemini API HTTP $code: ${body.take(400)}")
         }
 
         val root = JSONObject(body)
-        val text = root.getJSONArray("candidates")
+        val parts = root.getJSONArray("candidates")
             .getJSONObject(0)
             .getJSONObject("content")
             .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
-        extractJsonObject(text)
+
+        // Skip any thinking/thought parts returned by Gemini 3.5+ models and grab the final answer text
+        var answerText = ""
+        for (i in 0 until parts.length()) {
+            val part = parts.getJSONObject(i)
+            if (!part.optBoolean("thought", false) && part.has("text")) {
+                answerText = part.getString("text")
+            }
+        }
+        if (answerText.isBlank() && parts.length() > 0) {
+            answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
+        }
+        extractJsonObject(answerText)
     }
 }
 

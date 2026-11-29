@@ -203,12 +203,13 @@ class RecommendationEngine(
                 $factsJson
             """.trimIndent()
 
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey.trim())
                 connectTimeout = 10_000
-                readTimeout = 20_000
+                readTimeout = 25_000
                 doOutput = true
             }
 
@@ -216,25 +217,34 @@ class RecommendationEngine(
                 put("contents", JSONArray().put(
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 ))
+                put("generationConfig", JSONObject().apply {
+                    put("responseMimeType", "application/json")
+                    put("temperature", 0.2)
+                })
             }.toString()
 
             conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream.bufferedReader().use { it.readText() }
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("Gemini API HTTP $code: ${body.take(200)}")
+                throw IllegalStateException("Gemini API HTTP $code: ${body.take(400)}")
             }
 
             val root = JSONObject(body)
-            val text = root
-                .getJSONArray("candidates")
+            val parts = root.getJSONArray("candidates")
                 .getJSONObject(0)
                 .getJSONObject("content")
                 .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
+            var rawText = ""
+            for (i in 0 until parts.length()) {
+                val part = parts.getJSONObject(i)
+                if (!part.optBoolean("thought", false) && part.has("text")) {
+                    rawText = part.getString("text")
+                }
+            }
+            val text = rawText
                 .trim()
                 .removePrefix("```json")
                 .removePrefix("```")
