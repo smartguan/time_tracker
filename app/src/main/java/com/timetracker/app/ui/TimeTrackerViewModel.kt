@@ -286,10 +286,86 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun parseAudioClip(audioBytes: ByteArray, mimeType: String, durationMs: Long) {
+        val mode = _aiEngineMode.value
+        val key = _geminiApiKey.value.trim()
+        if (mode != AiEngineMode.CLOUD_FLASH_LITE || key.isBlank()) {
+            _recordState.update {
+                it.copy(
+                    isListening = false,
+                    errorMessage = "Direct audio mode needs Cloud Flash-Lite and a Gemini API key (Settings → App)."
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _recordState.update {
+                it.copy(
+                    isListening = false,
+                    isProcessingLlm = true,
+                    liveTranscript = "Sending ${String.format(Locale.ROOT, "%.1fs", durationMs / 1000f)} audio to Gemini...",
+                    errorMessage = null,
+                    statusMessage = "Listening & classifying audio with ${mode.label}..."
+                )
+            }
+
+            val actives = store.getActiveActivities()
+            val persons = store.getPersons()
+            val zone = ZoneId.systemDefault()
+            val locale = Locale.getDefault()
+
+            val result = app.semanticEngine.interpretAudio(
+                mode = mode,
+                apiKey = key,
+                audioBytes = audioBytes,
+                mimeType = mimeType,
+                activeActivities = actives,
+                existingPersons = persons,
+                zoneId = zone,
+                locale = locale
+            )
+
+            result.fold(
+                onSuccess = { interp ->
+                    val heardText = interp.transcript.ifBlank { interp.activityPhrase }
+                    when (interp.intent) {
+                        VoiceIntent.START -> handleStart(heardText, interp, zone, inputMode = "multimodal_audio", audioBytesCount = audioBytes.size, audioDurationMs = durationMs)
+                        VoiceIntent.END -> handleEnd(heardText, interp, actives, persons)
+                        VoiceIntent.COMPLETE_RANGE -> {
+                            _recordState.update {
+                                it.copy(
+                                    isProcessingLlm = false,
+                                    liveTranscript = heardText,
+                                    pendingRange = heardText to interp,
+                                    statusMessage = null,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                    }
+                },
+                onFailure = { ex ->
+                    _recordState.update {
+                        it.copy(
+                            isProcessingLlm = false,
+                            liveTranscript = "",
+                            statusMessage = null,
+                            errorMessage = ex.message ?: "Multimodal audio classification failed."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     private suspend fun handleStart(
         rawTranscript: String,
         interp: LlmInterpretation,
-        zone: ZoneId
+        zone: ZoneId,
+        inputMode: String = "text_or_asr",
+        audioBytesCount: Int? = null,
+        audioDurationMs: Long? = null
     ) {
         val resolvedPersons = app.semanticEngine.resolveOrCreatePersons(interp.people)
         val displayPeople = formatPeopleLabel(resolvedPersons.map { it.name })
@@ -297,6 +373,9 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
         val traceJson = JSONObject().apply {
             put("engineMode", _aiEngineMode.value.name)
+            put("inputMode", inputMode)
+            if (audioBytesCount != null) put("audioBytes", audioBytesCount)
+            if (audioDurationMs != null) put("audioDurationMs", audioDurationMs)
             put("voiceLanguage", _voiceLanguage.value.bcp47 ?: _voiceLanguage.value.name)
             put("zoneId", zone.id)
             put("startTranscript", rawTranscript)

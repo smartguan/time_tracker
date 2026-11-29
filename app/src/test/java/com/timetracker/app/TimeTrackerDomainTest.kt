@@ -72,6 +72,76 @@ class TimeTrackerDomainTest {
     }
 
     @Test
+    fun llmSemanticEngine_interpretsMultimodalAudioWithContextTranscript() = runTest {
+        val store = InMemoryAttentionStore()
+        val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son")
+        store.upsertPerson(bobby)
+        val activeDrive = AttentionActivityDocument(
+            id = "act-drive-1",
+            personIds = listOf(bobby.id),
+            actionType = "Driving",
+            details = "Legoland",
+            originalUtterance = "開車帶Bobby去Legoland玩",
+            startTimestampUtc = fixedNow.minusMinutes(65).toInstant().toEpochMilli(),
+            endTimestampUtc = null,
+            zoneId = testZone.id
+        )
+
+        var capturedBytesSize = 0
+        var capturedMime = ""
+        var capturedPrompt = ""
+        val fakeTransport = object : LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = "{}"
+            override suspend fun generateJsonFromAudio(
+                mode: AiEngineMode,
+                apiKey: String,
+                prompt: String,
+                audioBytes: ByteArray,
+                mimeType: String
+            ): String {
+                capturedBytesSize = audioBytes.size
+                capturedMime = mimeType
+                capturedPrompt = prompt
+                return """
+                    {
+                      "intent": "END",
+                      "transcript": "我哋到咗Legoland啦",
+                      "activityPhrase": "arrived at Legoland",
+                      "startTimeIso": "2026-11-28T15:00:00-08:00",
+                      "endTimeIso": "2026-11-28T15:00:00-08:00",
+                      "matchedActiveActivityId": "act-drive-1",
+                      "people": ["Bobby"],
+                      "actionType": "Driving",
+                      "details": "Legoland",
+                      "reasoning": "Audio says arrived at Legoland, completing active Driving session."
+                    }
+                """.trimIndent()
+            }
+        }
+
+        val engine = LlmSemanticEngine(store, fakeTransport)
+        val result = engine.interpretAudio(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
+            apiKey = "test-key",
+            audioBytes = byteArrayOf(1, 2, 3, 4, 5),
+            mimeType = "audio/mp4",
+            activeActivities = listOf(activeDrive),
+            existingPersons = listOf(bobby),
+            now = fixedNow,
+            zoneId = testZone,
+            locale = Locale.US
+        ).getOrThrow()
+
+        assertEquals(5, capturedBytesSize)
+        assertEquals("audio/mp4", capturedMime)
+        assertTrue(capturedPrompt.contains("Legoland"))
+        assertTrue(capturedPrompt.contains("Bobby"))
+        assertEquals(VoiceIntent.END, result.intent)
+        assertEquals("act-drive-1", result.matchedActiveActivityId)
+        assertEquals("我哋到咗Legoland啦", result.transcript)
+    }
+
+    @Test
     fun analyticsAndRecommendations_attributesFullDurationToAllParticipatingPeople() {
         val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son", colorHex = 0xFFEC4899L)
         val self = PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self", colorHex = 0xFF3B82F6L)
