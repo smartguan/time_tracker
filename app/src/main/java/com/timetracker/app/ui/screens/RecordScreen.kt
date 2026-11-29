@@ -146,73 +146,7 @@ fun RecordScreen(
             }
         }
 
-        // Live In-Progress Activities
-        if (activeEntries.isNotEmpty()) {
-            item {
-                Text(
-                    text = "In Progress",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(activeEntries, key = { "active_${it.id}" }) { active ->
-                val startStr = Instant.ofEpochMilli(active.startEpochMs).atZone(zone).format(timeFormatter)
-                val elapsedSec = ((nowMs - active.startEpochMs) / 1000L).coerceAtLeast(0L)
-                val elapsedFormatted = String.format(
-                    Locale.ROOT,
-                    "%02d:%02d:%02d",
-                    elapsedSec / 3600,
-                    (elapsedSec % 3600) / 60,
-                    elapsedSec % 60
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = formatNodePath(active.nodeId),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Started $startStr",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = elapsedFormatted,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Button(
-                            onClick = { onEndActiveNow(active.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            Icon(Icons.Default.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("End")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Voice Recorder Card
+        // Voice Recorder Card FIRST — always in immediate thumb reach for voice Start & End
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -275,15 +209,15 @@ fun RecordScreen(
                         text = when {
                             state.isProcessingLlm -> "Understanding & classifying with AI..."
                             state.isListening -> "Listening..."
-                            activeEntries.isNotEmpty() -> "Tap to say \"Done\" or start another activity"
-                            else -> "Tap to start an activity in any language"
+                            activeEntries.isNotEmpty() -> "Speak to start or end any activity"
+                            else -> "Tap to speak an activity"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Start: \"Play in 波波池 with my son\" or \"Feeding baby\"\nEnd later: \"Done\", \"玩完波波池了\", or tap End above",
+                        text = "Start: \"Playing Minecraft with Bobby\" • End: \"Done playing Minecraft\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -312,7 +246,7 @@ fun RecordScreen(
                             onValueChange = onManualInputChanged,
                             modifier = Modifier.weight(1f),
                             enabled = !state.isProcessingLlm,
-                            placeholder = { Text("Or type any language: \"play in 波波池 with my son\"") },
+                            placeholder = { Text("Or type: \"Done playing Minecraft\"") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp)
                         )
@@ -322,6 +256,96 @@ fun RecordScreen(
                             enabled = state.manualInput.isNotBlank() && !state.isProcessingLlm
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Submit text")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Glanceable Active Attention Strip (voice-first, low cognitive load)
+        if (activeEntries.isNotEmpty()) {
+            item {
+                val overloaded = activeEntries.size >= 3
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (overloaded) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (overloaded) {
+                                    "⚡ ${activeEntries.size} active — consider focusing on fewer"
+                                } else {
+                                    "In Progress (${activeEntries.size}) • Say \"Done <activity>\" to end"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (overloaded) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                        }
+                        activeEntries.forEach { active ->
+                            val elapsedSec = ((nowMs - active.startEpochMs) / 1000L).coerceAtLeast(0L)
+                            val elapsedFormatted = String.format(
+                                Locale.ROOT,
+                                "%02d:%02d",
+                                elapsedSec / 60,
+                                elapsedSec % 60
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = formatNodePath(active.nodeId),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = elapsedFormatted,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    IconButton(
+                                        onClick = { onEndActiveNow(active.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.StopCircle,
+                                            contentDescription = "End activity",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

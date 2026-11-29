@@ -264,7 +264,7 @@ class LlmSemanticEngine(
             - Reuse existing level1People and level2Action names from EXISTING TREE ONLY when they accurately match the same person/action.
             - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME activity in different words/language.
             - Determine intent:
-              - "END" if stopping/finishing an active session (e.g. "done", "stop", "finished", "玩完", "搞掂"). Set matchedActiveEntryId from ACTIVE SESSIONS.
+              - "END" if stopping/finishing an active session (e.g. "done playing minecraft", "done", "stop", "finished", "玩完", "搞掂", "買完晚餐"). You MUST inspect ALL items in ACTIVE SESSIONS and set matchedActiveEntryId to the EXACT entryId that semantically matches the activity being ended (even across languages or when 3+ sessions are active concurrently).
               - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
               - "START" otherwise (default for on-the-spot recording).
 
@@ -273,6 +273,7 @@ class LlmSemanticEngine(
             Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Wife","level2Action":"Buying","level3Detail":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
             Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Sleeping","level3Detail":"Sleep","reasoning":"Personal sleep."}
             Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveEntryId":null,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Self","level2Action":"Work","level3Detail":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
+            Input (when ACTIVE SESSIONS has entryId=3 "Bobby -> Playing -> Minecraft"): "Done playing Minecraft" -> {"intent":"END","activityPhrase":"Minecraft","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveEntryId":3,"treeAction":"ADD_TO_TREE","mergeLeafId":null,"level1People":"Bobby","level2Action":"Playing","level3Detail":"Minecraft","reasoning":"Matches active session entryId=3 for Minecraft."}
 
             NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
             ACTIVE SESSIONS: $activeJson

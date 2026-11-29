@@ -106,6 +106,20 @@
       "acceptedActions": ["Sleep Soothing", "Soothing", "Cuddling", "Bedtime"],
       "forbiddenActions": ["Doing", "General"],
       "detailKeywords": ["cuddling", "sleep", "sooth"]
+    },
+    {
+      "id": "done_playing_minecraft_multi_active",
+      "input": "Done playing minecraft",
+      "activeSessionPreset": "MULTI_ACTIVE_3",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 603
+    },
+    {
+      "id": "cantonese_done_buying_dinner_multi_active",
+      "input": "買完晚餐啦",
+      "activeSessionPreset": "MULTI_ACTIVE_3",
+      "expectedIntent": "END",
+      "expectedMatchedActiveEntryId": 601
     }
   ]
 }

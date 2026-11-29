@@ -200,6 +200,17 @@ class PromptOfflineEvalTest {
             ActivityNodeEntity(id = 202, parentId = 201, canonicalName = "Playing"),
             ActivityNodeEntity(id = 203, parentId = 202, canonicalName = "Ball pit", aliases = "波波池")
         )
+        "MULTI_ACTIVE_3" -> listOf(
+            ActivityNodeEntity(id = 301, parentId = null, canonicalName = "Wife"),
+            ActivityNodeEntity(id = 302, parentId = 301, canonicalName = "Buying"),
+            ActivityNodeEntity(id = 303, parentId = 302, canonicalName = "Dinner"),
+            ActivityNodeEntity(id = 304, parentId = null, canonicalName = "Self"),
+            ActivityNodeEntity(id = 305, parentId = 304, canonicalName = "Restroom"),
+            ActivityNodeEntity(id = 306, parentId = 305, canonicalName = "Pooping"),
+            ActivityNodeEntity(id = 307, parentId = null, canonicalName = "Bobby"),
+            ActivityNodeEntity(id = 308, parentId = 307, canonicalName = "Playing"),
+            ActivityNodeEntity(id = 309, parentId = 308, canonicalName = "Minecraft")
+        )
         else -> emptyList()
     }
 
@@ -214,6 +225,11 @@ class PromptOfflineEvalTest {
                 zoneId = zone.id,
                 localeTag = "en-US"
             )
+        )
+        "MULTI_ACTIVE_3" -> listOf(
+            TimeEntryEntity(601L, 303L, "買緊晚餐畀我太太", fixedNow.minusMinutes(5).toInstant().toEpochMilli(), null, zone.id, "en-US"),
+            TimeEntryEntity(602L, 306L, "去廁所", fixedNow.minusMinutes(10).toInstant().toEpochMilli(), null, zone.id, "en-US"),
+            TimeEntryEntity(603L, 309L, "Playing Minecraft with Bobby", fixedNow.minusMinutes(20).toInstant().toEpochMilli(), null, zone.id, "en-US")
         )
         else -> emptyList()
     }
