@@ -62,9 +62,9 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     val recordState by vm.recordState.collectAsState()
     val observeState by vm.observeState.collectAsState()
     val recommendState by vm.recommendState.collectAsState()
-    val activeEntries by vm.activeEntries.collectAsState()
-    val recentEntries by vm.recentEntries.collectAsState()
-    val allNodes by vm.allNodes.collectAsState()
+    val activeActivities by vm.activeActivities.collectAsState()
+    val recentActivities by vm.recentActivities.collectAsState()
+    val allPersons by vm.allPersons.collectAsState()
     val logs by vm.filteredLogs.collectAsState()
     val logFilter by vm.logFilter.collectAsState()
     val geminiApiKey by vm.geminiApiKey.collectAsState()
@@ -138,9 +138,9 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     state = recordState,
                     aiEngineLabel = aiEngineMode.label,
                     voiceLanguage = voiceLanguage,
-                    activeEntries = activeEntries,
-                    recentEntries = recentEntries,
-                    allNodes = allNodes,
+                    activeActivities = activeActivities,
+                    recentActivities = recentActivities,
+                    allPersons = allPersons,
                     onSelectVoiceLanguage = vm::setVoiceLanguage,
                     onOpenSettings = { showLogsSettings = true },
                     onToggleMic = {
@@ -163,10 +163,10 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     onParseManual = { vm.parseTranscript(recordState.manualInput) },
                     onConfirmSave = vm::savePendingRange,
                     onDismissPending = vm::dismissPending,
-                    onEndActiveNow = vm::endActiveEntryNow,
+                    onEndActiveNow = vm::endActiveActivityNow,
                     onDebugCopied = vm::notifyStatus,
-                    onCorrectEntry = vm::correctEntryClassification,
-                    onDeleteEntry = vm::deleteEntry,
+                    onCorrectActivity = vm::correctActivityClassification,
+                    onDeleteActivity = vm::deleteActivity,
                     onSeedDemo = vm::seedDemoDay
                 )
                 1 -> ObserveScreen(

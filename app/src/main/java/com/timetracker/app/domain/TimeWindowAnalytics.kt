@@ -1,13 +1,13 @@
 package com.timetracker.app.domain
 
-import com.timetracker.app.data.local.ActivityNodeEntity
-import com.timetracker.app.data.local.TimeEntryEntity
+import com.timetracker.app.data.local.AttentionActivityDocument
+import com.timetracker.app.data.local.PersonDocument
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
-import java.time.DayOfWeek
 import java.util.Locale
 
 enum class TimeWindowPreset(val label: String) {
@@ -56,7 +56,7 @@ data class TreeActionSummary(
 
 data class TreeBranchSummary(
     val rootNodeId: Long,
-    val name: String, // Level 1: People
+    val name: String, // Level 1: Person (UX projection)
     val colorHex: Long,
     val totalMinutes: Long,
     val percentage: Float,
@@ -112,123 +112,87 @@ object TimeWindowAnalytics {
             endExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli()
     }
 
+    /**
+     * Pure UX projection: groups flat AttentionActivityDocuments into the 3-level
+     * Attention Tree (Person -> Action -> Details) and splits multi-person activities
+     * evenly across each served person with zero double-counting.
+     */
     fun analyze(
-        entries: List<TimeEntryEntity>,
-        nodes: List<ActivityNodeEntity>,
+        activities: List<AttentionActivityDocument>,
+        persons: List<PersonDocument>,
         preset: TimeWindowPreset,
         zoneId: ZoneId,
         windowTotalMinutes: Long = defaultWindowMinutes(preset)
     ): WindowAnalytics {
-        val nodeById = nodes.associateBy { it.id }
+        val personById = persons.associateBy { it.id }
 
-        // Resolve (Level 1 People, Level 2 Action, Level 3 Detail) for any node depth
-        fun resolveHierarchy(node: ActivityNodeEntity?): Triple<ActivityNodeEntity, ActivityNodeEntity, ActivityNodeEntity>? {
-            val leaf = node ?: return null
-            val chain = mutableListOf(leaf)
-            var current = leaf
-            var guard = 0
-            while (current.parentId != null && guard < 6) {
-                val parent = nodeById[current.parentId] ?: break
-                chain.add(0, parent)
-                current = parent
-                guard++
-            }
-            return when (chain.size) {
-                1 -> Triple(chain[0], chain[0], chain[0])
-                2 -> Triple(chain[0], chain[1], chain[1])
-                else -> Triple(chain[0], chain[1], chain.last())
-            }
-        }
-
-        val totalMinutes = entries.sumOf { it.durationMinutes }
+        val totalMinutes = activities.sumOf { it.durationMinutes }
         val effectiveWindowMins = windowTotalMinutes.coerceAtLeast(totalMinutes).coerceAtLeast(1L)
         val untrackedMins = (effectiveWindowMins - totalMinutes).coerceAtLeast(0L)
-        val sessionCount = entries.size
+        val sessionCount = activities.size
         val avgSession = if (sessionCount > 0) totalMinutes / sessionCount else 0L
 
-        // Group by individual Level 1 (People) -> Level 2 (Action) -> Level 3 (Detail).
-        // Multi-people entries (e.g. "Bobby & Self") split their duration evenly across each person
-        // so every beneficiary gets fair credit without double-counting total window time.
         data class AttributedItem(
+            val personId: String,
             val personName: String,
-            val personKey: String,
-            val actionNode: ActivityNodeEntity,
-            val detailNode: ActivityNodeEntity,
+            val colorHex: Long,
+            val actionType: String,
+            val details: String,
             val attributedMinutes: Long
         )
 
-        val singlePersonColorByKey = nodes
-            .filter { it.parentId == null }
-            .mapNotNull { n ->
-                val parsed = parsePeopleNames(n.canonicalName)
-                if (parsed.size == 1) parsed.first().lowercase(Locale.ROOT) to n.colorHex else null
-            }
-            .toMap()
-
-        val fallbackPalette = listOf(
-            0xFFEC4899L, 0xFF3B82F6L, 0xFF10B981L, 0xFFF59E0BL,
-            0xFF8B5CF6L, 0xFF06B6D4L, 0xFF6366F1L, 0xFFF97316L
-        )
-
-        val attributedItems = entries.flatMap { entry ->
-            val triple = resolveHierarchy(nodeById[entry.nodeId]) ?: return@flatMap emptyList()
-            val peopleNames = parsePeopleNames(triple.first.canonicalName).ifEmpty { listOf(triple.first.canonicalName) }
-            val count = peopleNames.size
-            val baseMins = entry.durationMinutes / count
-            val remainder = (entry.durationMinutes % count).toInt()
-            peopleNames.mapIndexed { idx, personName ->
+        val attributedItems = activities.flatMap { act ->
+            val resolvedPersons = act.personIds.mapNotNull { personById[it] }
+                .ifEmpty { listOf(PersonDocument(id = "self", name = "Self", relationshipToUser = "Self")) }
+            val count = resolvedPersons.size
+            val baseMins = act.durationMinutes / count
+            val remainder = (act.durationMinutes % count).toInt()
+            resolvedPersons.mapIndexed { idx, person ->
                 val share = baseMins + if (idx < remainder) 1L else 0L
                 AttributedItem(
-                    personName = personName,
-                    personKey = personName.lowercase(Locale.ROOT),
-                    actionNode = triple.second,
-                    detailNode = triple.third,
+                    personId = person.id,
+                    personName = person.name,
+                    colorHex = person.colorHex,
+                    actionType = act.actionType,
+                    details = act.details,
                     attributedMinutes = share
                 )
             }
         }
 
-        val treeBranches = attributedItems.groupBy { it.personKey }.entries.mapIndexed { idx, (personKey, peopleItems) ->
-            val displayName = peopleItems.first().personName
-            val peopleMinutes = peopleItems.sumOf { it.attributedMinutes }
-            val pctOfWindow = peopleMinutes.toFloat() / effectiveWindowMins.toFloat()
-            val colorHex = singlePersonColorByKey[personKey]
-                ?: fallbackPalette[(personKey.hashCode().and(0x7fffffff) + idx) % fallbackPalette.size]
-            val matchingRootId = nodes.firstOrNull {
-                it.parentId == null && it.canonicalName.equals(displayName, ignoreCase = true)
-            }?.id ?: -(personKey.hashCode().toLong().and(0x7fffffff) + 100L)
+        val treeBranches = attributedItems.groupBy { it.personId }.map { (personId, personItems) ->
+            val firstPerson = personItems.first()
+            val personMinutes = personItems.sumOf { it.attributedMinutes }
+            val pctOfWindow = personMinutes.toFloat() / effectiveWindowMins.toFloat()
 
-            val actionSummaries = peopleItems.groupBy { it.actionNode.canonicalName.lowercase(Locale.ROOT) }.map { (_, actionItems) ->
-                val firstAction = actionItems.first().actionNode
+            val actionSummaries = personItems.groupBy { it.actionType.lowercase(Locale.ROOT) }.map { (_, actionItems) ->
+                val displayAction = actionItems.first().actionType
                 val actionMinutes = actionItems.sumOf { it.attributedMinutes }
 
-                val detailSummaries = actionItems.groupBy { it.detailNode.canonicalName.lowercase(Locale.ROOT) }.map { (_, detailItems) ->
-                    val firstDetail = detailItems.first().detailNode
-                    val allAliases = detailItems
-                        .flatMap { it.detailNode.aliases.split(",").map { a -> a.trim() }.filter { a -> a.isNotBlank() } }
-                        .distinct()
+                val detailSummaries = actionItems.groupBy { it.details.lowercase(Locale.ROOT) }.map { (_, detailItems) ->
+                    val displayDetail = detailItems.first().details
                     TreeLeafSummary(
-                        nodeId = firstDetail.id,
-                        canonicalName = firstDetail.canonicalName,
-                        aliases = allAliases,
+                        nodeId = ("$personId|$displayAction|$displayDetail").hashCode().toLong(),
+                        canonicalName = displayDetail,
+                        aliases = emptyList(),
                         totalMinutes = detailItems.sumOf { it.attributedMinutes },
                         sessionCount = detailItems.size
                     )
                 }.sortedByDescending { it.totalMinutes }
 
                 TreeActionSummary(
-                    actionNodeId = firstAction.id,
-                    actionName = firstAction.canonicalName,
+                    actionNodeId = ("$personId|$displayAction").hashCode().toLong(),
+                    actionName = displayAction,
                     totalMinutes = actionMinutes,
                     details = detailSummaries
                 )
             }.sortedByDescending { it.totalMinutes }
 
             TreeBranchSummary(
-                rootNodeId = matchingRootId,
-                name = displayName,
-                colorHex = colorHex,
-                totalMinutes = peopleMinutes,
+                rootNodeId = personId.hashCode().toLong(),
+                name = firstPerson.personName,
+                colorHex = firstPerson.colorHex,
+                totalMinutes = personMinutes,
                 percentage = pctOfWindow,
                 actions = actionSummaries
             )
@@ -256,19 +220,19 @@ object TimeWindowAnalytics {
             trackedSlices
         }
 
-        val barBuckets = buildBarBuckets(entries, preset, zoneId)
+        val barBuckets = buildBarBuckets(activities, preset, zoneId)
         val timelineBlocks = if (preset == TimeWindowPreset.DAILY) {
-            entries.mapNotNull { entry ->
-                val leaf = nodeById[entry.nodeId] ?: return@mapNotNull null
-                val endMs = entry.endEpochMs ?: System.currentTimeMillis()
-                val startZdt = Instant.ofEpochMilli(entry.startEpochMs).atZone(zoneId)
+            activities.map { act ->
+                val primaryColor = act.personIds.firstOrNull()?.let { personById[it]?.colorHex } ?: 0xFF3B82F6L
+                val endMs = act.endTimestampUtc ?: System.currentTimeMillis()
+                val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zoneId)
                 val endZdt = Instant.ofEpochMilli(endMs).atZone(zoneId)
                 val startFrac = startZdt.hour + startZdt.minute / 60f
                 val endFrac = (endZdt.hour + endZdt.minute / 60f).coerceAtLeast(startFrac + 0.15f).coerceAtMost(24f)
                 TimelineBlock(
-                    entryId = entry.id,
-                    label = leaf.canonicalName,
-                    colorHex = leaf.colorHex,
+                    entryId = act.id.hashCode().toLong(),
+                    label = act.details.ifBlank { act.actionType },
+                    colorHex = primaryColor,
                     startHourFraction = startFrac,
                     endHourFraction = endFrac
                 )
@@ -300,11 +264,11 @@ object TimeWindowAnalytics {
     }
 
     private fun buildBarBuckets(
-        entries: List<TimeEntryEntity>,
+        activities: List<AttentionActivityDocument>,
         preset: TimeWindowPreset,
         zoneId: ZoneId
     ): List<BarBucket> {
-        if (entries.isEmpty()) return emptyList()
+        if (activities.isEmpty()) return emptyList()
         return when (preset) {
             TimeWindowPreset.DAILY -> {
                 val buckets = mapOf(
@@ -314,8 +278,8 @@ object TimeWindowAnalytics {
                     "Night\n(22-5)" to listOf(22, 23, 0, 1, 2, 3, 4)
                 )
                 buckets.map { (label, hours) ->
-                    val mins = entries.filter {
-                        val h = Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).hour
+                    val mins = activities.filter {
+                        val h = Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).hour
                         h in hours
                     }.sumOf { it.durationMinutes }
                     BarBucket(label, mins)
@@ -325,8 +289,8 @@ object TimeWindowAnalytics {
                 val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
                 days.mapIndexed { idx, label ->
                     val dow = DayOfWeek.of(idx + 1)
-                    val mins = entries.filter {
-                        Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).dayOfWeek == dow
+                    val mins = activities.filter {
+                        Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).dayOfWeek == dow
                     }.sumOf { it.durationMinutes }
                     BarBucket(label, mins)
                 }
@@ -335,8 +299,8 @@ object TimeWindowAnalytics {
                 (1..4).map { weekIdx ->
                     val minDay = (weekIdx - 1) * 7 + 1
                     val maxDay = if (weekIdx == 4) 31 else weekIdx * 7
-                    val mins = entries.filter {
-                        val dom = Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).dayOfMonth
+                    val mins = activities.filter {
+                        val dom = Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).dayOfMonth
                         dom in minDay..maxDay
                     }.sumOf { it.durationMinutes }
                     BarBucket("Wk $weekIdx", mins)
@@ -345,16 +309,16 @@ object TimeWindowAnalytics {
             TimeWindowPreset.YEARLY -> {
                 val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
                 months.mapIndexed { idx, label ->
-                    val mins = entries.filter {
-                        Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).monthValue == idx + 1
+                    val mins = activities.filter {
+                        Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).monthValue == idx + 1
                     }.sumOf { it.durationMinutes }
                     BarBucket(label, mins)
                 }
             }
             TimeWindowPreset.CUSTOM -> {
                 val fmt = DateTimeFormatter.ofPattern("MM/dd", Locale.getDefault())
-                entries.groupBy {
-                    Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).toLocalDate()
+                activities.groupBy {
+                    Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).toLocalDate()
                 }.toSortedMap().map { (date, list) ->
                     BarBucket(date.format(fmt), list.sumOf { it.durationMinutes })
                 }.take(10)

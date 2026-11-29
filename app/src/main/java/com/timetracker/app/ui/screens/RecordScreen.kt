@@ -67,9 +67,12 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.timetracker.app.data.local.ActivityNodeEntity
-import com.timetracker.app.data.local.TimeEntryEntity
+import com.timetracker.app.data.local.AttentionActivityDocument
+import com.timetracker.app.data.local.PersonDocument
 import com.timetracker.app.domain.TimeWindowAnalytics
+import com.timetracker.app.domain.canonicalizePeopleLabel
+import com.timetracker.app.domain.formatPeopleLabel
+import com.timetracker.app.domain.parsePeopleNames
 import com.timetracker.app.ui.RecordUiState
 import com.timetracker.app.voice.VoiceLanguage
 import kotlinx.coroutines.delay
@@ -83,9 +86,9 @@ fun RecordScreen(
     state: RecordUiState,
     aiEngineLabel: String,
     voiceLanguage: VoiceLanguage,
-    activeEntries: List<TimeEntryEntity>,
-    recentEntries: List<TimeEntryEntity>,
-    allNodes: List<ActivityNodeEntity>,
+    activeActivities: List<AttentionActivityDocument>,
+    recentActivities: List<AttentionActivityDocument>,
+    allPersons: List<PersonDocument>,
     onSelectVoiceLanguage: (VoiceLanguage) -> Unit,
     onOpenSettings: () -> Unit,
     onToggleMic: () -> Unit,
@@ -93,29 +96,28 @@ fun RecordScreen(
     onParseManual: () -> Unit,
     onConfirmSave: () -> Unit,
     onDismissPending: () -> Unit,
-    onEndActiveNow: (Long) -> Unit,
+    onEndActiveNow: (String) -> Unit,
     onDebugCopied: (String) -> Unit,
-    onCorrectEntry: (Long, String, String, String, String) -> Unit,
-    onDeleteEntry: (Long) -> Unit,
+    onCorrectActivity: (String, String, String, String, String) -> Unit,
+    onDeleteActivity: (String) -> Unit,
     onSeedDemo: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
-    val nodeMap = allNodes.associateBy { it.id }
-    val existingPeopleNames = remember(allNodes) {
-        allNodes
-            .filter { it.parentId == null }
-            .flatMap { com.timetracker.app.domain.parsePeopleNames(it.canonicalName) }
+    val personMap = allPersons.associateBy { it.id }
+    val existingPeopleNames = remember(allPersons) {
+        allPersons
+            .map { it.name }
             .distinctBy { it.lowercase(Locale.ROOT) }
             .sortedWith(compareBy<String> { it.equals("Self", ignoreCase = true) }.thenBy { it.lowercase(Locale.ROOT) })
     }
-    var editingEntry by remember { mutableStateOf<TimeEntryEntity?>(null) }
+    var editingActivity by remember { mutableStateOf<AttentionActivityDocument?>(null) }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
     val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(activeEntries.isNotEmpty()) {
-        while (activeEntries.isNotEmpty()) {
+    LaunchedEffect(activeActivities.isNotEmpty()) {
+        while (activeActivities.isNotEmpty()) {
             nowMs = System.currentTimeMillis()
             delay(1000L)
         }
@@ -132,17 +134,11 @@ fun RecordScreen(
         label = "pulseScale"
     )
 
-    fun formatNodePath(nodeId: Long): String {
-        val parts = mutableListOf<String>()
-        var current = nodeMap[nodeId]
-        var guard = 0
-        while (current != null && guard < 5) {
-            parts.add(0, current.canonicalName)
-            current = current.parentId?.let { nodeMap[it] }
-            guard++
-        }
-        return if (parts.isEmpty()) "Activity" else parts.joinToString(" → ")
-    }
+    fun formatPeople(act: AttentionActivityDocument): String =
+        formatPeopleLabel(act.personIds.mapNotNull { personMap[it]?.name })
+
+    fun formatActivityPath(act: AttentionActivityDocument): String =
+        "${formatPeople(act)} → ${act.actionType} → ${act.details}"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -229,7 +225,7 @@ fun RecordScreen(
                         text = when {
                             state.isProcessingLlm -> "Understanding & classifying with AI..."
                             state.isListening -> "Listening..."
-                            activeEntries.isNotEmpty() -> "Speak to start or end any activity"
+                            activeActivities.isNotEmpty() -> "Speak to start or end any activity"
                             else -> "Tap to speak an activity"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -283,9 +279,9 @@ fun RecordScreen(
         }
 
         // Compact Glanceable Active Attention Strip (voice-first, low cognitive load)
-        if (activeEntries.isNotEmpty()) {
+        if (activeActivities.isNotEmpty()) {
             item {
-                val overloaded = activeEntries.size >= 3
+                val overloaded = activeActivities.size >= 3
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
@@ -308,9 +304,9 @@ fun RecordScreen(
                         ) {
                             Text(
                                 text = if (overloaded) {
-                                    "⚡ ${activeEntries.size} active — consider focusing on fewer"
+                                    "⚡ ${activeActivities.size} active — consider focusing on fewer"
                                 } else {
-                                    "In Progress (${activeEntries.size}) • Say \"Done <activity>\" to end"
+                                    "In Progress (${activeActivities.size}) • Say \"Done <activity>\" to end"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -321,8 +317,8 @@ fun RecordScreen(
                                 }
                             )
                         }
-                        activeEntries.forEach { active ->
-                            val elapsedSec = ((nowMs - active.startEpochMs) / 1000L).coerceAtLeast(0L)
+                        activeActivities.forEach { active ->
+                            val elapsedSec = ((nowMs - active.startTimestampUtc) / 1000L).coerceAtLeast(0L)
                             val elapsedFormatted = String.format(
                                 Locale.ROOT,
                                 "%02d:%02d",
@@ -341,12 +337,12 @@ fun RecordScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = formatNodePath(active.nodeId),
+                                        text = formatActivityPath(active),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable { editingEntry = active }
+                                            .clickable { editingActivity = active }
                                     )
                                     Text(
                                         text = elapsedFormatted,
@@ -411,7 +407,7 @@ fun RecordScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "${interp.level1People} → ${interp.level2Action} → ${interp.level3Detail}",
+                            text = interp.displayPath,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -432,7 +428,7 @@ fun RecordScreen(
                             Button(onClick = onConfirmSave, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Save to Tree")
+                                Text("Save Activity")
                             }
                             OutlinedButton(onClick = onDismissPending) {
                                 Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -456,13 +452,13 @@ fun RecordScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (recentEntries.isEmpty()) {
+                if (recentActivities.isEmpty()) {
                     AssistChip(onClick = onSeedDemo, label = { Text("Load Sample Day") })
                 }
             }
         }
 
-        if (recentEntries.isEmpty()) {
+        if (recentActivities.isEmpty()) {
             item {
                 Text(
                     text = "No completed activities yet. Start an activity by voice or load a sample day.",
@@ -471,10 +467,10 @@ fun RecordScreen(
                 )
             }
         } else {
-            items(recentEntries, key = { it.id }) { entry ->
-                val leaf = nodeMap[entry.nodeId]
-                val startStr = Instant.ofEpochMilli(entry.startEpochMs).atZone(zone).format(timeFormatter)
-                val endStr = entry.endEpochMs?.let { Instant.ofEpochMilli(it).atZone(zone).format(timeFormatter) } ?: "Now"
+            items(recentActivities, key = { it.id }) { act ->
+                val primaryColor = act.personIds.firstOrNull()?.let { personMap[it]?.colorHex } ?: 0xFF3B82F6L
+                val startStr = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone).format(timeFormatter)
+                val endStr = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zone).format(timeFormatter) } ?: "Now"
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -490,31 +486,31 @@ fun RecordScreen(
                         Box(
                             modifier = Modifier
                                 .size(12.dp)
-                                .background(Color(leaf?.colorHex ?: 0xFF3B82F6), CircleShape)
+                                .background(Color(primaryColor), CircleShape)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { editingEntry = entry }
+                                .clickable { editingActivity = act }
                         ) {
                             Text(
-                                text = formatNodePath(entry.nodeId),
+                                text = formatActivityPath(act),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "$startStr – $endStr • ${TimeWindowAnalytics.formatDuration(entry.durationMinutes)}",
+                                text = "$startStr – $endStr • ${TimeWindowAnalytics.formatDuration(act.durationMinutes)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "\"${entry.rawTranscript}\"",
+                                text = "\"${act.originalUtterance}\"",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { editingEntry = entry }) {
+                        IconButton(onClick = { editingActivity = act }) {
                             Icon(
                                 Icons.Default.Edit,
                                 contentDescription = "Correct people or activity",
@@ -523,21 +519,19 @@ fun RecordScreen(
                         }
                         IconButton(onClick = {
                             val prettyTrace = runCatching {
-                                org.json.JSONObject(entry.debugTraceJson).apply {
-                                    put("entryId", entry.id)
-                                    put("finalTreePath", formatNodePath(entry.nodeId))
-                                    put("rawTranscript", entry.rawTranscript)
-                                    put("startTime", startStr)
-                                    put("endTime", endStr)
-                                    put("durationMinutes", entry.durationMinutes)
-                                    put("zoneId", entry.zoneId)
-                                    put("localeTag", entry.localeTag)
+                                org.json.JSONObject(act.debugTraceJson).apply {
+                                    put("activityDocument", act.toJson())
+                                    put("resolvedPeople", org.json.JSONArray(act.personIds.mapNotNull { personMap[it]?.name }))
+                                    put("displayPath", formatActivityPath(act))
+                                    put("startTimeLocal", startStr)
+                                    put("endTimeLocal", endStr)
+                                    put("durationMinutes", act.durationMinutes)
                                 }.toString(2)
                             }.getOrElse {
-                                """{"entryId":${entry.id},"finalTreePath":"${formatNodePath(entry.nodeId)}","rawTranscript":"${entry.rawTranscript}","debugTrace":${entry.debugTraceJson}}"""
+                                act.toJson().toString(2)
                             }
                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(prettyTrace))
-                            onDebugCopied("Copied debug log for ${formatNodePath(entry.nodeId)}")
+                            onDebugCopied("Copied debug log for ${formatActivityPath(act)}")
                         }) {
                             Icon(
                                 Icons.Default.BugReport,
@@ -545,10 +539,10 @@ fun RecordScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { onDeleteEntry(entry.id) }) {
+                        IconButton(onClick = { onDeleteActivity(act.id) }) {
                             Icon(
                                 Icons.Default.DeleteOutline,
-                                contentDescription = "Delete entry",
+                                contentDescription = "Delete activity",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -558,23 +552,19 @@ fun RecordScreen(
         }
     }
 
-    editingEntry?.let { entry ->
-        val parts = formatNodePath(entry.nodeId).split(" → ")
-        val initialPeople = parts.getOrElse(0) { "Self" }
-        val initialAction = parts.getOrElse(1) { parts.getOrElse(0) { "Activity" } }
-        val initialDetail = parts.getOrElse(2) { initialAction }
-
-        var peopleDraft by remember(entry.id) { mutableStateOf(initialPeople) }
-        var actionDraft by remember(entry.id) { mutableStateOf(initialAction) }
-        var detailDraft by remember(entry.id) { mutableStateOf(initialDetail) }
+    editingActivity?.let { act ->
+        val initialPeople = formatPeople(act)
+        var peopleDraft by remember(act.id) { mutableStateOf(initialPeople) }
+        var actionDraft by remember(act.id) { mutableStateOf(act.actionType) }
+        var detailDraft by remember(act.id) { mutableStateOf(act.details) }
 
         AlertDialog(
-            onDismissRequest = { editingEntry = null },
+            onDismissRequest = { editingActivity = null },
             title = { Text("Correct Classification") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (existingPeopleNames.isNotEmpty()) {
-                        val selectedPeople = com.timetracker.app.domain.parsePeopleNames(peopleDraft)
+                        val selectedPeople = parsePeopleNames(peopleDraft)
                         Text(
                             text = "Tap one or more people:",
                             style = MaterialTheme.typography.labelMedium,
@@ -596,7 +586,7 @@ fun RecordScreen(
                                         } else {
                                             selectedPeople + name
                                         }
-                                        peopleDraft = com.timetracker.app.domain.canonicalizePeopleLabel(
+                                        peopleDraft = canonicalizePeopleLabel(
                                             updated.joinToString(" & "),
                                             fallback = ""
                                         )
@@ -609,21 +599,21 @@ fun RecordScreen(
                     OutlinedTextField(
                         value = peopleDraft,
                         onValueChange = { peopleDraft = it },
-                        label = { Text("Level 1: People (e.g. Bobby & Self)") },
+                        label = { Text("People (e.g. Bobby & Self)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = actionDraft,
                         onValueChange = { actionDraft = it },
-                        label = { Text("Level 2: Action") },
+                        label = { Text("Action Type") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = detailDraft,
                         onValueChange = { detailDraft = it },
-                        label = { Text("Level 3: Short Detail") },
+                        label = { Text("Details") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -632,8 +622,8 @@ fun RecordScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onCorrectEntry(entry.id, initialPeople, peopleDraft, actionDraft, detailDraft)
-                        editingEntry = null
+                        onCorrectActivity(act.id, initialPeople, peopleDraft, actionDraft, detailDraft)
+                        editingActivity = null
                     },
                     enabled = peopleDraft.isNotBlank() && actionDraft.isNotBlank() && detailDraft.isNotBlank()
                 ) {
@@ -641,7 +631,7 @@ fun RecordScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingEntry = null }) {
+                TextButton(onClick = { editingActivity = null }) {
                     Text("Cancel")
                 }
             }

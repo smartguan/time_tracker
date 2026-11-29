@@ -1,13 +1,15 @@
 package com.timetracker.app
 
 import android.app.Application
-import com.timetracker.app.data.local.AppDatabase
+import com.timetracker.app.data.local.AttentionStore
+import com.timetracker.app.data.local.JsonFileAttentionStore
 import com.timetracker.app.domain.LlmSemanticEngine
 import com.timetracker.app.domain.RecommendationEngine
 import com.timetracker.app.logging.AppLogger
+import java.io.File
 
 class TimeTrackerApp : Application() {
-    lateinit var database: AppDatabase
+    lateinit var store: AttentionStore
         private set
     lateinit var logger: AppLogger
         private set
@@ -18,10 +20,10 @@ class TimeTrackerApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        database = AppDatabase.getInstance(this)
-        logger = AppLogger(database.dao())
-        semanticEngine = LlmSemanticEngine(database.dao(), com.timetracker.app.domain.HybridLlmTransport(logger), logger)
+        store = JsonFileAttentionStore(File(filesDir, "nosql"))
+        logger = AppLogger(store)
+        semanticEngine = LlmSemanticEngine(store, com.timetracker.app.domain.HybridLlmTransport(logger), logger)
         recommendationEngine = RecommendationEngine(logger)
-        logger.info("App", "Application started", mapOf("version" to BuildConfig.VERSION_NAME))
+        logger.info("App", "Application started (NoSQL JSON store)", mapOf("version" to BuildConfig.VERSION_NAME))
     }
 }

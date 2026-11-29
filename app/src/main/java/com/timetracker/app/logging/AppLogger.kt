@@ -2,7 +2,7 @@ package com.timetracker.app.logging
 
 import android.util.Log
 import com.timetracker.app.data.local.AppLogEntity
-import com.timetracker.app.data.local.TimeTrackerDao
+import com.timetracker.app.data.local.AttentionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,8 +10,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Lightweight structured logger that writes to both Android Logcat and the local Room `app_logs`
- * table so critical traces and edge-case errors are queryable in future iterations.
+ * Lightweight structured logger that writes to both Android Logcat and the local JSON `app_logs.json`
+ * collection so critical traces and edge-case errors are queryable in future iterations.
  */
 interface TelemetryLogger {
     fun trace(tag: String, message: String, metadata: Map<String, Any?> = emptyMap())
@@ -20,7 +20,7 @@ interface TelemetryLogger {
     fun error(tag: String, message: String, throwable: Throwable? = null, metadata: Map<String, Any?> = emptyMap())
 }
 
-class AppLogger(private val dao: TimeTrackerDao) : TelemetryLogger {
+class AppLogger(private val store: AttentionStore) : TelemetryLogger {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun trace(tag: String, message: String, metadata: Map<String, Any?>) =
@@ -58,7 +58,7 @@ class AppLogger(private val dao: TimeTrackerDao) : TelemetryLogger {
         }
         scope.launch {
             runCatching {
-                dao.insertLog(
+                store.insertLog(
                     AppLogEntity(
                         level = level,
                         tag = tag,

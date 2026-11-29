@@ -1,7 +1,7 @@
 package com.timetracker.app.domain
 
-import com.timetracker.app.data.local.ActivityNodeEntity
-import com.timetracker.app.data.local.TimeEntryEntity
+import com.timetracker.app.data.local.AttentionActivityDocument
+import com.timetracker.app.data.local.PersonDocument
 import com.timetracker.app.logging.NoOpLogger
 import com.timetracker.app.logging.TelemetryLogger
 import kotlinx.coroutines.Dispatchers
@@ -42,19 +42,19 @@ class RecommendationEngine(
     private val logger: TelemetryLogger = NoOpLogger
 ) {
     fun buildFactualSnapshot(
-        entries: List<TimeEntryEntity>,
-        nodes: List<ActivityNodeEntity>,
+        activities: List<AttentionActivityDocument>,
+        persons: List<PersonDocument>,
         zoneId: ZoneId
     ): FactualSnapshot {
-        val analytics = TimeWindowAnalytics.analyze(entries, nodes, TimeWindowPreset.CUSTOM, zoneId)
-        val fragmented = entries.count { it.durationMinutes in 1..14 }
-        val longUnbroken = entries.count { it.durationMinutes > 90 }
-        val lateNight = entries.count {
-            val h = Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).hour
+        val analytics = TimeWindowAnalytics.analyze(activities, persons, TimeWindowPreset.CUSTOM, zoneId)
+        val fragmented = activities.count { it.durationMinutes in 1..14 }
+        val longUnbroken = activities.count { it.durationMinutes > 90 }
+        val lateNight = activities.count {
+            val h = Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).hour
             h >= 22 || h < 5
         }
-        val activeDays = entries.map {
-            Instant.ofEpochMilli(it.startEpochMs).atZone(zoneId).toLocalDate()
+        val activeDays = activities.map {
+            Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).toLocalDate()
         }.distinct().size
 
         val trackedSlices = analytics.categorySlices.filter { it.rootNodeId != TimeWindowAnalytics.UNTRACKED_NODE_ID }
