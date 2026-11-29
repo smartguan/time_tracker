@@ -245,6 +245,42 @@ class TimeTrackerDomainTest {
         assertEquals(1, selfBranch.actions.size) // Cooking (10m)
     }
 
+    @Test
+    fun persistTreeDecision_doesNotMergeAcrossDifferentPeople() = runTest {
+        val dao = InMemoryDao()
+        val selfNode = dao.insertNode(ActivityNodeEntity(id = 14, parentId = null, canonicalName = "Self"))
+        val cookingNode = dao.insertNode(ActivityNodeEntity(id = 15, parentId = selfNode, canonicalName = "Cooking"))
+        val breakfastLeaf = dao.insertNode(ActivityNodeEntity(id = 16, parentId = cookingNode, canonicalName = "Breakfast"))
+
+        val engine = LlmSemanticEngine(
+            dao = dao,
+            transport = object : LlmTransport {
+                override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = "{}"
+            }
+        )
+
+        // Exact scenario from debug log: LLM returns MERGE_EXISTING_LEAF pointing to Self's leaf (id=16)
+        // while level1People is "Bobby & Self". Must NOT collapse into Self!
+        val interp = com.timetracker.app.domain.LlmInterpretation(
+            intent = VoiceIntent.START,
+            activityPhrase = "cooking breakfast for Bobby and myself",
+            startEpochMs = 1_000L,
+            endEpochMs = null,
+            matchedActiveEntryId = null,
+            treeAction = TreeAction.MERGE_EXISTING_LEAF,
+            mergeLeafId = breakfastLeaf,
+            level1People = "Bobby & Self",
+            level2Action = "Cooking",
+            level3Detail = "Breakfast",
+            reasoning = "Expanding breakfast to include Bobby"
+        )
+
+        val outcome = engine.persistTreeDecision(interp, interp.activityPhrase)
+        assertEquals("Bobby & Self → Cooking → Breakfast", outcome.fullPath)
+        assertEquals("Bobby & Self", outcome.peopleNode.canonicalName)
+        assertTrue(outcome.detailNode.id != breakfastLeaf)
+    }
+
     private class InMemoryDao : TimeTrackerDao {
         private var nextNodeId = 1L
         private var nextEntryId = 1L

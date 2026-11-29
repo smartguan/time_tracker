@@ -287,7 +287,7 @@ class LlmSemanticEngine(
             STRICT RULES:
             - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
             - Reuse existing level1People and level2Action names from EXISTING TREE ONLY when they accurately match the same person/action.
-            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> if an existing Level 3 leaf means the SAME activity in different words/language.
+            - Set treeAction="MERGE_EXISTING_LEAF" and mergeLeafId=<id> ONLY if an existing Level 3 leaf has the EXACT SAME level1People AND means the SAME activity in different words/language. If level1People differs (e.g. "Bobby & Self" vs existing "Self"), you MUST use treeAction="ADD_TO_TREE" and mergeLeafId=null.
             - Determine intent:
               - "END" if stopping/finishing an active session (e.g. "done playing minecraft", "done", "stop", "finished", "玩完", "搞掂", "買完晚餐"). You MUST inspect ALL items in ACTIVE SESSIONS and set matchedActiveEntryId to the EXACT entryId that semantically matches the activity being ended (even across languages or when 3+ sessions are active concurrently).
               - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
@@ -393,12 +393,16 @@ class LlmSemanticEngine(
         val level1Nodes = allNodes.filter { it.parentId == null }
         val normalizedAlias = rawPhrase.trim().lowercase(Locale.ROOT)
 
-        // 1. Merge into existing Level 3 leaf if LLM matched one
+        val targetPeople = canonicalizePeopleLabel(interpretation.level1People)
+
+        // 1. Merge into existing Level 3 leaf ONLY if its Level 1 People matches the target People
         if (interpretation.treeAction == TreeAction.MERGE_EXISTING_LEAF && interpretation.mergeLeafId != null) {
             val existingLeaf = nodesById[interpretation.mergeLeafId]
             val existingAction = existingLeaf?.parentId?.let { nodesById[it] }
             val existingPeople = existingAction?.parentId?.let { nodesById[it] }
-            if (existingLeaf != null && existingAction != null && existingPeople != null) {
+            val peopleMatches = existingPeople != null &&
+                canonicalizePeopleLabel(existingPeople.canonicalName).equals(targetPeople, ignoreCase = true)
+            if (existingLeaf != null && existingAction != null && existingPeople != null && peopleMatches) {
                 val updatedAliases = (existingLeaf.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + normalizedAlias)
                     .distinct()
                     .joinToString(",")
@@ -411,22 +415,22 @@ class LlmSemanticEngine(
 
         // 2. Find or create Level 1 (People)
         val peopleNode = level1Nodes.firstOrNull {
-            it.canonicalName.equals(interpretation.level1People, ignoreCase = true)
+            canonicalizePeopleLabel(it.canonicalName).equals(targetPeople, ignoreCase = true)
         } ?: run {
             val color = dynamicPalette[level1Nodes.size % dynamicPalette.size]
             val id = dao.insertNode(
                 ActivityNodeEntity(
                     parentId = null,
-                    canonicalName = interpretation.level1People,
-                    aliases = interpretation.level1People.lowercase(Locale.ROOT),
+                    canonicalName = targetPeople,
+                    aliases = targetPeople.lowercase(Locale.ROOT),
                     colorHex = color
                 )
             )
             ActivityNodeEntity(
                 id = id,
                 parentId = null,
-                canonicalName = interpretation.level1People,
-                aliases = interpretation.level1People.lowercase(Locale.ROOT),
+                canonicalName = targetPeople,
+                aliases = targetPeople.lowercase(Locale.ROOT),
                 colorHex = color
             )
         }
