@@ -180,6 +180,10 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         _recordState.update { it.copy(isListening = listening, errorMessage = null) }
     }
 
+    fun setError(message: String) {
+        _recordState.update { it.copy(isListening = false, isProcessingLlm = false, errorMessage = message) }
+    }
+
     fun onPartialTranscript(text: String) {
         _recordState.update { it.copy(liveTranscript = text) }
     }

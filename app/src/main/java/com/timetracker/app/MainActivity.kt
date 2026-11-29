@@ -86,8 +86,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             onPartial = { vm.onPartialTranscript(it) },
             onFinalResult = { vm.parseTranscript(it) },
             onError = { err ->
-                vm.setListening(false)
-                vm.onManualInputChanged(recordState.manualInput)
+                vm.setError(err)
                 vm.logger.warn("UI", "Voice capture ended with error", mapOf("error" to err))
             }
         )
