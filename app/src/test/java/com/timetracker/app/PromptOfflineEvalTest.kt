@@ -242,6 +242,7 @@ class PromptOfflineEvalTest {
         override fun observeActiveEntries(): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getActiveEntries(): List<TimeEntryEntity> = emptyList()
         override suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String) = Unit
+        override suspend fun updateEntryNode(entryId: Long, newNodeId: Long) = Unit
         override fun observeEntriesInRange(fromEpochMs: Long, toEpochMs: Long): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getEntriesInRange(fromEpochMs: Long, toEpochMs: Long): List<TimeEntryEntity> = emptyList()
         override fun observeRecentEntries(limit: Int): Flow<List<TimeEntryEntity>> = flowOf(emptyList())

@@ -262,6 +262,11 @@ class StartEndConsolidationEvalTest {
             }
         }
 
+        override suspend fun updateEntryNode(entryId: Long, newNodeId: Long) {
+            val idx = entries.indexOfFirst { it.id == entryId }
+            if (idx >= 0) entries[idx] = entries[idx].copy(nodeId = newNodeId)
+        }
+
         override fun observeEntriesInRange(fromEpochMs: Long, toEpochMs: Long): Flow<List<TimeEntryEntity>> = flowOf(emptyList())
         override suspend fun getEntriesInRange(fromEpochMs: Long, toEpochMs: Long): List<TimeEntryEntity> = emptyList()
         override fun observeRecentEntries(limit: Int): Flow<List<TimeEntryEntity>> = flowOf(entries.filter { it.endEpochMs != null })

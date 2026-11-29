@@ -464,6 +464,60 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun correctEntryClassification(
+        entryId: Long,
+        oldPeopleName: String,
+        newPeopleName: String,
+        newActionName: String,
+        newDetailName: String
+    ) {
+        val people = newPeopleName.trim()
+        val action = newActionName.trim()
+        val detail = newDetailName.trim()
+        if (people.isBlank() || action.isBlank() || detail.isBlank()) return
+
+        viewModelScope.launch {
+            runCatching {
+                val interp = LlmInterpretation(
+                    intent = VoiceIntent.START,
+                    activityPhrase = detail,
+                    startEpochMs = System.currentTimeMillis(),
+                    endEpochMs = null,
+                    matchedActiveEntryId = null,
+                    treeAction = com.timetracker.app.domain.TreeAction.ADD_TO_TREE,
+                    mergeLeafId = null,
+                    level1People = people,
+                    level2Action = action,
+                    level3Detail = detail,
+                    reasoning = "User manual correction"
+                )
+                val outcome = app.semanticEngine.persistTreeDecision(interp, detail)
+
+                // Learn phonetic ASR correction alias on Level 1 People (e.g., "barbie" -> Bobby)
+                val oldNorm = oldPeopleName.trim().lowercase(Locale.ROOT)
+                if (oldNorm.isNotBlank() && !oldNorm.equals(people, ignoreCase = true)) {
+                    val mergedAliases = (outcome.peopleNode.aliases.split(",").map { it.trim() }.filter { it.isNotBlank() } + oldNorm)
+                        .distinct()
+                        .joinToString(",")
+                    dao.updateNode(outcome.peopleNode.copy(aliases = mergedAliases))
+                }
+
+                dao.updateEntryNode(entryId, outcome.detailNode.id)
+                logger.info(
+                    "Record",
+                    "User corrected entry classification",
+                    mapOf("entryId" to entryId, "oldPeople" to oldPeopleName, "newPath" to outcome.fullPath)
+                )
+                _recordState.update {
+                    it.copy(statusMessage = "Updated to ${outcome.fullPath}", errorMessage = null)
+                }
+            }.onFailure { ex ->
+                logger.error("Record", "Failed to correct classification", ex)
+                _recordState.update { it.copy(errorMessage = "Correction failed: ${ex.message}") }
+            }
+        }
+    }
+
     // --- Observe Window Actions ---
     fun selectWindowPreset(preset: TimeWindowPreset) {
         _windowConfig.update { it.copy(preset = preset) }

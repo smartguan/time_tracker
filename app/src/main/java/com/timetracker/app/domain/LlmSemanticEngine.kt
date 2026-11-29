@@ -470,6 +470,7 @@ class LlmSemanticEngine(
             level1.forEach { person ->
                 put(JSONObject().apply {
                     put("people", person.canonicalName)
+                    if (person.aliases.isNotBlank()) put("aliases", person.aliases)
                     put("actions", JSONArray().apply {
                         byParent[person.id].orEmpty().forEach { action ->
                             put(JSONObject().apply {

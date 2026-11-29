@@ -22,16 +22,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,10 +51,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,11 +95,16 @@ fun RecordScreen(
     onDismissPending: () -> Unit,
     onEndActiveNow: (Long) -> Unit,
     onDebugCopied: (String) -> Unit,
+    onCorrectEntry: (Long, String, String, String, String) -> Unit,
     onDeleteEntry: (Long) -> Unit,
     onSeedDemo: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
     val nodeMap = allNodes.associateBy { it.id }
+    val existingPeopleNames = remember(allNodes) {
+        allNodes.filter { it.parentId == null }.map { it.canonicalName }.distinct().sorted()
+    }
+    var editingEntry by remember { mutableStateOf<TimeEntryEntity?>(null) }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
     val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
@@ -475,7 +487,11 @@ fun RecordScreen(
                                 .background(Color(leaf?.colorHex ?: 0xFF3B82F6), CircleShape)
                         )
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { editingEntry = entry }
+                        ) {
                             Text(
                                 text = formatNodePath(entry.nodeId),
                                 style = MaterialTheme.typography.titleSmall,
@@ -490,6 +506,13 @@ fun RecordScreen(
                                 text = "\"${entry.rawTranscript}\"",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { editingEntry = entry }) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Correct people or activity",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = {
@@ -527,5 +550,83 @@ fun RecordScreen(
                 }
             }
         }
+    }
+
+    editingEntry?.let { entry ->
+        val parts = formatNodePath(entry.nodeId).split(" → ")
+        val initialPeople = parts.getOrElse(0) { "Self" }
+        val initialAction = parts.getOrElse(1) { parts.getOrElse(0) { "Activity" } }
+        val initialDetail = parts.getOrElse(2) { initialAction }
+
+        var peopleDraft by remember(entry.id) { mutableStateOf(initialPeople) }
+        var actionDraft by remember(entry.id) { mutableStateOf(initialAction) }
+        var detailDraft by remember(entry.id) { mutableStateOf(initialDetail) }
+
+        AlertDialog(
+            onDismissRequest = { editingEntry = null },
+            title = { Text("Correct Classification") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (existingPeopleNames.isNotEmpty()) {
+                        Text(
+                            text = "Tap existing person:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            existingPeopleNames.forEach { name ->
+                                FilterChip(
+                                    selected = peopleDraft.equals(name, ignoreCase = true),
+                                    onClick = { peopleDraft = name },
+                                    label = { Text(name) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = peopleDraft,
+                        onValueChange = { peopleDraft = it },
+                        label = { Text("Level 1: People") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = actionDraft,
+                        onValueChange = { actionDraft = it },
+                        label = { Text("Level 2: Action") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = detailDraft,
+                        onValueChange = { detailDraft = it },
+                        label = { Text("Level 3: Short Detail") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCorrectEntry(entry.id, initialPeople, peopleDraft, actionDraft, detailDraft)
+                        editingEntry = null
+                    },
+                    enabled = peopleDraft.isNotBlank() && actionDraft.isNotBlank() && detailDraft.isNotBlank()
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingEntry = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

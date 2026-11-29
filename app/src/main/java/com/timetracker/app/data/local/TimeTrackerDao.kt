@@ -32,6 +32,9 @@ interface TimeTrackerDao {
     @Query("UPDATE time_entries SET endEpochMs = :endEpochMs, rawTranscript = :updatedTranscript, debugTraceJson = :updatedDebugTraceJson WHERE id = :entryId")
     suspend fun completeEntry(entryId: Long, endEpochMs: Long, updatedTranscript: String, updatedDebugTraceJson: String = "{}")
 
+    @Query("UPDATE time_entries SET nodeId = :newNodeId WHERE id = :entryId")
+    suspend fun updateEntryNode(entryId: Long, newNodeId: Long)
+
     @Query(
         """
         SELECT * FROM time_entries
