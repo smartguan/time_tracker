@@ -132,10 +132,20 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
         Triple("Recommend", Icons.Default.Lightbulb, 2)
     )
 
+    val selfFirstName = remember(allPersons) {
+        allPersons.firstOrNull { it.relationshipToUser.equals("Self", ignoreCase = true) }
+            ?.name
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull()
+            ?.takeIf { it.isNotBlank() && !it.equals("Self", ignoreCase = true) }
+    }
+    val appBarTitle = if (selfFirstName != null) "${selfFirstName}'s Attentions" else "Attention Tracker"
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Attention Tracker") },
+                title = { Text(appBarTitle) },
                 actions = {
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
