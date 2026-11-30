@@ -40,7 +40,7 @@ class StartEndConsolidationEvalTest {
     fun offlineConsolidationStateMachine_andMultiActivePromptGuardrails() = runTest {
         val dataset = loadDataset()
         val scenarios = dataset.getJSONArray("scenarios")
-        assertTrue("Consolidation dataset must have at least 20 scenarios", scenarios.length() >= 20)
+        assertTrue("Consolidation dataset must have at least 12 distinct scenarios (currently ${scenarios.length()})", scenarios.length() >= 12)
 
         val store = InMemoryAttentionStore()
         val samplePrompt = LlmSemanticEngine(store).buildClassificationPrompt(

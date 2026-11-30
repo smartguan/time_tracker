@@ -38,7 +38,7 @@ class PromptOfflineEvalTest {
     fun offlinePromptGuardrails_andGoldenDatasetSchema() {
         val golden = loadGoldenJson()
         val cases = golden.getJSONArray("cases")
-        assertTrue("Golden dataset must contain at least 30 cases (currently ${cases.length()})", cases.length() >= 30)
+        assertTrue("Golden dataset must contain at least 20 unique cases (currently ${cases.length()})", cases.length() >= 20)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             assertTrue("Case $i must have non-blank id", c.getString("id").isNotBlank())

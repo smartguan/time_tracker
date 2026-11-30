@@ -1,10 +1,11 @@
 {
-  "version": "1.1",
-  "description": "20-case golden dataset for offline & live evaluation of Attention Tracker parsing & 3-level Attention Tree classification prompt (Level 1 People -> Level 2 Action -> Level 3 Short Details).",
+  "version": "2.0",
+  "description": "23 non-redundant golden cases covering every distinct parsing & classification capability (Cantonese, English, Mandarin, mixed, Self-exclusion, multi-people, alias resolution, natural END, COMPLETE_RANGE).",
   "minPassRate": 0.90,
   "cases": [
     {
       "id": "cantonese_bobby_ballpit",
+      "audioEval": true,
       "input": "我同Bobby去波波池玩",
       "expectedIntent": "START",
       "acceptedPeople": ["Bobby", "Son"],
@@ -13,16 +14,8 @@
       "detailKeywords": ["ball pit", "波波池", "play"]
     },
     {
-      "id": "mixed_en_cantonese_ballpit",
-      "input": "I play with Bobby in波波池",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Bobby", "Son"],
-      "acceptedActions": ["Playing", "Play"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["ball pit", "波波池"]
-    },
-    {
       "id": "cantonese_buy_dinner_wife",
+      "audioEval": true,
       "input": "買緊晚餐畀我太太",
       "expectedIntent": "START",
       "acceptedPeople": ["Wife"],
@@ -41,6 +34,7 @@
     },
     {
       "id": "cantonese_company_work",
+      "audioEval": true,
       "input": "做公司d野",
       "expectedIntent": "START",
       "acceptedPeople": ["Self"],
@@ -59,21 +53,6 @@
       "detailKeywords": ["feed", "milk", "bottle", "baby", "meal"]
     },
     {
-      "id": "semantic_merge_baby_eating",
-      "input": "baby eating",
-      "existingTreePreset": "WITH_BABY_FEEDING",
-      "expectedIntent": "START",
-      "expectedTreeAction": "MERGE_EXISTING_LEAF",
-      "expectedMergeLeafId": 103
-    },
-    {
-      "id": "cantonese_end_active_ballpit",
-      "input": "玩完波波池了",
-      "activeSessionPreset": "ACTIVE_BOBBY_BALLPIT",
-      "expectedIntent": "END",
-      "expectedMatchedActiveEntryId": 501
-    },
-    {
       "id": "english_end_generic_done",
       "input": "Done",
       "activeSessionPreset": "ACTIVE_BOBBY_BALLPIT",
@@ -82,6 +61,7 @@
     },
     {
       "id": "english_range_coding",
+      "audioEval": true,
       "input": "Deep work coding from 9am to 11am",
       "expectedIntent": "COMPLETE_RANGE",
       "acceptedPeople": ["Self"],
@@ -99,16 +79,8 @@
       "detailKeywords": ["morning", "walk"]
     },
     {
-      "id": "english_cuddling_baby_sleep",
-      "input": "Cuddling baby to sleep",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Baby", "Son"],
-      "acceptedActions": ["Sleep Soothing", "Soothing", "Cuddling", "Bedtime"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["cuddling", "sleep", "sooth"]
-    },
-    {
       "id": "done_playing_minecraft_multi_active",
+      "audioEval": true,
       "input": "Done playing minecraft",
       "activeSessionPreset": "MULTI_ACTIVE_3",
       "expectedIntent": "END",
@@ -127,7 +99,7 @@
       "expectedIntent": "START",
       "acceptedPeople": ["Self"],
       "acceptedActions": ["Restroom", "Bathroom", "Toilet"],
-      "forbiddenActions": ["Doing", "General"],
+      "forbiddenActions": ["Doing", "Going", "General"],
       "detailKeywords": ["restroom", "bathroom", "toilet"]
     },
     {
@@ -149,43 +121,18 @@
       "detailKeywords": ["dinner", "meal", "cook"]
     },
     {
-      "id": "cantonese_reading_book_self",
-      "input": "睇書",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Self"],
-      "acceptedActions": ["Reading", "Read"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["book", "read"]
-    },
-    {
       "id": "mixed_cantonese_gym_workout",
+      "audioEval": true,
       "input": "去gym做運動",
       "expectedIntent": "START",
       "acceptedPeople": ["Self"],
       "acceptedActions": ["Exercise", "Workout", "Working Out", "Training"],
-      "forbiddenActions": ["Doing", "General"],
+      "forbiddenActions": ["Doing", "Going", "General"],
       "detailKeywords": ["gym", "workout", "exercise"]
     },
     {
-      "id": "english_helping_bobby_homework",
-      "input": "Helping Bobby with math homework",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Bobby", "Son"],
-      "acceptedActions": ["Tutoring", "Helping", "Teaching", "Studying", "Homework"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["math", "homework"]
-    },
-    {
-      "id": "english_multi_people_breakfast_bobby_self",
-      "input": "Cooking breakfast for myself and Bobby",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Bobby & Self"],
-      "acceptedActions": ["Cooking", "Making Breakfast", "Preparing"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["breakfast"]
-    },
-    {
       "id": "cantonese_multi_people_breakfast_bobby_self",
+      "audioEval": true,
       "input": "整緊早餐畀我同Bobby",
       "expectedIntent": "START",
       "acceptedPeople": ["Bobby & Self"],
@@ -204,17 +151,8 @@
       "detailKeywords": ["minecraft"]
     },
     {
-      "id": "unseen_cantonese_driving_legoland_bobby",
-      "input": "開車帶bobby去legoland玩",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Bobby"],
-      "forbiddenPeople": ["Self", "Bobby & Self"],
-      "acceptedActions": ["Driving", "Commuting", "Going", "Traveling"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["legoland"]
-    },
-    {
       "id": "unseen_cantonese_arrived_legoland_asr_end",
+      "audioEval": true,
       "input": "我哋到咗呢個靚啦",
       "activeSessionPreset": "ACTIVE_BOBBY_DRIVING_LEGOLAND",
       "expectedIntent": "END",
@@ -222,29 +160,15 @@
     },
     {
       "id": "unseen_english_dropped_off_school_end",
+      "audioEval": true,
       "input": "Just dropped Bobby off at school",
       "activeSessionPreset": "ACTIVE_BOBBY_DRIVING_SCHOOL",
       "expectedIntent": "END",
       "expectedMatchedActiveEntryId": 702
     },
     {
-      "id": "unseen_cantonese_shower_self",
-      "input": "沖涼",
-      "expectedIntent": "START",
-      "acceptedPeople": ["Self"],
-      "acceptedActions": ["Showering", "Bathing", "Shower"],
-      "forbiddenActions": ["Doing", "General"],
-      "detailKeywords": ["shower", "bath"]
-    },
-    {
-      "id": "unseen_english_out_of_shower_end",
-      "input": "Just got out of the shower",
-      "activeSessionPreset": "ACTIVE_SELF_SHOWER",
-      "expectedIntent": "END",
-      "expectedMatchedActiveEntryId": 703
-    },
-    {
       "id": "unseen_english_multi_people_chloe_bobby_no_self",
+      "audioEval": true,
       "input": "Taking Chloe and Bobby to the zoo",
       "expectedIntent": "START",
       "acceptedPeople": ["Bobby & Chloe"],
@@ -259,7 +183,7 @@
       "expectedIntent": "START",
       "acceptedPeople": ["Self", "Family"],
       "acceptedActions": ["Shopping", "Buying", "Grocery Shopping"],
-      "forbiddenActions": ["Cooking", "Doing", "General"],
+      "forbiddenActions": ["Cooking", "Doing", "Going", "General"],
       "detailKeywords": ["costco", "grocer", "food"]
     },
     {

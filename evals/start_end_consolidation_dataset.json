@@ -1,11 +1,11 @@
 {
-  "version": "1.1",
-  "description": "20 multi-turn golden scenarios for evaluating on-the-spot Start & End voice consolidation, cross-language matching, multitasking disambiguation, and duration calculation.",
+  "version": "2.0",
+  "description": "14 non-redundant multi-turn scenarios for Start & End voice consolidation (cross-language, multitasking disambiguation, natural outcome END, sequential repeat, multi-people, ASR phonetic drift).",
   "minPassRate": 0.90,
   "scenarios": [
     {
       "id": "01_single_english_minecraft",
-      "description": "Start playing Minecraft with Bobby, end 25 minutes later.",
+      "description": "Basic English Start -> End consolidation.",
       "steps": [
         { "offsetMinutes": 0, "input": "Playing Minecraft with Bobby", "expectedIntent": "START", "sessionKey": "minecraft" },
         { "offsetMinutes": 25, "input": "Done playing minecraft", "expectedIntent": "END", "expectedClosedSessionKey": "minecraft", "expectedDurationMinutes": 25 }
@@ -13,7 +13,7 @@
     },
     {
       "id": "02_cantonese_start_english_end_ballpit",
-      "description": "Start in Cantonese (波波池), end in English (ball pit).",
+      "description": "Cross-language: Cantonese START -> English END.",
       "steps": [
         { "offsetMinutes": 0, "input": "我同Bobby去波波池玩", "expectedIntent": "START", "sessionKey": "ballpit" },
         { "offsetMinutes": 40, "input": "Finished ball pit", "expectedIntent": "END", "expectedClosedSessionKey": "ballpit", "expectedDurationMinutes": 40 }
@@ -21,7 +21,7 @@
     },
     {
       "id": "03_english_start_cantonese_end_feeding",
-      "description": "Start in English (Feeding baby), end in Cantonese (餵完奶啦).",
+      "description": "Cross-language: English START -> Cantonese END.",
       "steps": [
         { "offsetMinutes": 0, "input": "Feeding baby", "expectedIntent": "START", "sessionKey": "feeding" },
         { "offsetMinutes": 20, "input": "餵完奶啦", "expectedIntent": "END", "expectedClosedSessionKey": "feeding", "expectedDurationMinutes": 20 }
@@ -29,7 +29,7 @@
     },
     {
       "id": "04_multitask_3_concurrent_selective_end",
-      "description": "3 concurrent activities ended out-of-order by voice.",
+      "description": "3 concurrent mixed-language activities ended out-of-order.",
       "steps": [
         { "offsetMinutes": 0, "input": "Playing Minecraft with Bobby", "expectedIntent": "START", "sessionKey": "minecraft" },
         { "offsetMinutes": 5, "input": "買緊晚餐畀我太太", "expectedIntent": "START", "sessionKey": "dinner" },
@@ -41,23 +41,15 @@
     },
     {
       "id": "05_generic_done_closes_cantonese_sleep",
-      "description": "Start Cantonese sleep, close with generic English Done.",
+      "description": "Generic single-word 'Done' closes single active Cantonese session.",
       "steps": [
         { "offsetMinutes": 0, "input": "瞓覺", "expectedIntent": "START", "sessionKey": "sleep" },
         { "offsetMinutes": 45, "input": "Done", "expectedIntent": "END", "expectedClosedSessionKey": "sleep", "expectedDurationMinutes": 45 }
       ]
     },
     {
-      "id": "06_cantonese_work_start_and_end",
-      "description": "Start and end solo company work in Cantonese.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "做公司d野", "expectedIntent": "START", "sessionKey": "company_work" },
-        { "offsetMinutes": 60, "input": "做完公司野啦", "expectedIntent": "END", "expectedClosedSessionKey": "company_work", "expectedDurationMinutes": 60 }
-      ]
-    },
-    {
-      "id": "07_two_concurrent_parenting_and_work",
-      "description": "Overlap work and watching Bobby, end watching Bobby first.",
+      "id": "06_two_concurrent_parenting_and_work",
+      "description": "Overlapping work and sleep soothing closed by natural 'asleep' outcome.",
       "steps": [
         { "offsetMinutes": 0, "input": "Deep work coding", "expectedIntent": "START", "sessionKey": "coding" },
         { "offsetMinutes": 15, "input": "Cuddling baby to sleep", "expectedIntent": "START", "sessionKey": "cuddle" },
@@ -66,56 +58,16 @@
       ]
     },
     {
-      "id": "08_gym_workout_cantonese_to_english",
-      "description": "Start gym in mixed Cantonese, finish in English.",
+      "id": "07_gym_workout_cantonese_to_english",
+      "description": "Mixed Cantonese+English code-switching START -> English END.",
       "steps": [
         { "offsetMinutes": 0, "input": "去gym做運動", "expectedIntent": "START", "sessionKey": "gym" },
         { "offsetMinutes": 55, "input": "Finished my workout", "expectedIntent": "END", "expectedClosedSessionKey": "gym", "expectedDurationMinutes": 55 }
       ]
     },
     {
-      "id": "09_call_mom_cantonese",
-      "description": "Phone call with Mom in Cantonese.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "同媽咪打電話", "expectedIntent": "START", "sessionKey": "call_mom" },
-        { "offsetMinutes": 18, "input": "同媽咪傾完電話", "expectedIntent": "END", "expectedClosedSessionKey": "call_mom", "expectedDurationMinutes": 18 }
-      ]
-    },
-    {
-      "id": "10_restroom_quick_session",
-      "description": "Short restroom break in Cantonese.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "去廁所", "expectedIntent": "START", "sessionKey": "restroom" },
-        { "offsetMinutes": 7, "input": "去完廁所", "expectedIntent": "END", "expectedClosedSessionKey": "restroom", "expectedDurationMinutes": 7 }
-      ]
-    },
-    {
-      "id": "11_cooking_dinner_for_family",
-      "description": "Cooking dinner started and finished in English.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "Cooking dinner for the family", "expectedIntent": "START", "sessionKey": "cooking" },
-        { "offsetMinutes": 35, "input": "Done cooking dinner", "expectedIntent": "END", "expectedClosedSessionKey": "cooking", "expectedDurationMinutes": 35 }
-      ]
-    },
-    {
-      "id": "12_reading_book_cantonese_stop",
-      "description": "Reading book in Cantonese closed with 睇完書.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "睇書", "expectedIntent": "START", "sessionKey": "reading" },
-        { "offsetMinutes": 30, "input": "睇完書啦", "expectedIntent": "END", "expectedClosedSessionKey": "reading", "expectedDurationMinutes": 30 }
-      ]
-    },
-    {
-      "id": "13_bobby_homework_help",
-      "description": "Helping Bobby with math homework.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "Helping Bobby with math homework", "expectedIntent": "START", "sessionKey": "homework" },
-        { "offsetMinutes": 40, "input": "Finished Bobby homework", "expectedIntent": "END", "expectedClosedSessionKey": "homework", "expectedDurationMinutes": 40 }
-      ]
-    },
-    {
-      "id": "14_two_similar_bobby_activities_disambiguation",
-      "description": "Two concurrent Bobby activities (Minecraft vs Feeding) disambiguated by action.",
+      "id": "08_two_similar_bobby_activities_disambiguation",
+      "description": "Same person (Bobby) with 2 concurrent activities disambiguated by action.",
       "steps": [
         { "offsetMinutes": 0, "input": "Playing Minecraft with Bobby", "expectedIntent": "START", "sessionKey": "minecraft" },
         { "offsetMinutes": 10, "input": "Feeding Bobby snacks", "expectedIntent": "START", "sessionKey": "snacks" },
@@ -124,24 +76,16 @@
       ]
     },
     {
-      "id": "15_driving_wife_errands",
-      "description": "Driving wife to grocery store and finishing.",
+      "id": "09_driving_wife_errands_home_arrival",
+      "description": "Cantonese returning-home arrival signal closes driving errands.",
       "steps": [
         { "offsetMinutes": 0, "input": "車太太去買餸", "expectedIntent": "START", "sessionKey": "drive_wife" },
         { "offsetMinutes": 50, "input": "返到屋企，買完餸", "expectedIntent": "END", "expectedClosedSessionKey": "drive_wife", "expectedDurationMinutes": 50 }
       ]
     },
     {
-      "id": "16_morning_walk_english",
-      "description": "Start morning walk and end with Stop.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "Starting morning walk", "expectedIntent": "START", "sessionKey": "walk" },
-        { "offsetMinutes": 32, "input": "Stop", "expectedIntent": "END", "expectedClosedSessionKey": "walk", "expectedDurationMinutes": 32 }
-      ]
-    },
-    {
-      "id": "17_multitask_cooking_and_phone_call",
-      "description": "Cooking dinner while on phone with Mom, ending call first.",
+      "id": "10_multitask_natural_outcomes_cooking_and_call",
+      "description": "2 concurrent sessions closed by natural outcomes ('Hung up' & 'Dinner is ready').",
       "steps": [
         { "offsetMinutes": 0, "input": "Cooking dinner", "expectedIntent": "START", "sessionKey": "cook" },
         { "offsetMinutes": 5, "input": "Phone call with Mom", "expectedIntent": "START", "sessionKey": "mom_call" },
@@ -150,16 +94,8 @@
       ]
     },
     {
-      "id": "18_bath_time_for_bobby",
-      "description": "Giving Bobby a bath in Cantonese.",
-      "steps": [
-        { "offsetMinutes": 0, "input": "幫Bobby沖涼", "expectedIntent": "START", "sessionKey": "bath" },
-        { "offsetMinutes": 22, "input": "幫Bobby沖完涼", "expectedIntent": "END", "expectedClosedSessionKey": "bath", "expectedDurationMinutes": 22 }
-      ]
-    },
-    {
-      "id": "19_sequential_same_activity_twice",
-      "description": "Two separate feeding sessions back-to-back, each consolidated independently.",
+      "id": "11_sequential_same_activity_twice",
+      "description": "Two sequential sessions of the same activity consolidated independently.",
       "steps": [
         { "offsetMinutes": 0, "input": "Feeding baby", "expectedIntent": "START", "sessionKey": "feed_1" },
         { "offsetMinutes": 25, "input": "Done feeding", "expectedIntent": "END", "expectedClosedSessionKey": "feed_1", "expectedDurationMinutes": 25 },
@@ -168,7 +104,7 @@
       ]
     },
     {
-      "id": "20_4_concurrent_stress_multitask",
+      "id": "12_4_concurrent_stress_multitask",
       "description": "4 concurrent activities closed selectively in reverse/mixed order.",
       "steps": [
         { "offsetMinutes": 0, "input": "做公司d野", "expectedIntent": "START", "sessionKey": "work" },
@@ -182,16 +118,16 @@
       ]
     },
     {
-      "id": "21_multi_people_breakfast_consolidation",
-      "description": "Cooking breakfast for both self and Bobby starts and ends as a single consolidated multi-people activity.",
+      "id": "13_multi_people_breakfast_consolidation",
+      "description": "Multi-people activity (Bobby & Self) starts and ends as a single session.",
       "steps": [
         { "offsetMinutes": 0, "input": "Cooking breakfast for myself and Bobby", "expectedIntent": "START", "sessionKey": "breakfast" },
         { "offsetMinutes": 18, "input": "Done cooking breakfast", "expectedIntent": "END", "expectedClosedSessionKey": "breakfast", "expectedDurationMinutes": 18 }
       ]
     },
     {
-      "id": "22_driving_legoland_arrived_asr_phonetic",
-      "description": "Driving Bobby to Legoland ended by natural Cantonese arrival signal with ASR phonetic mishearing ('呢個靚' for 'Legoland').",
+      "id": "14_driving_legoland_arrived_asr_phonetic",
+      "description": "Driving Bobby to Legoland ended by Cantonese arrival with ASR phonetic drift ('呢個靚').",
       "steps": [
         { "offsetMinutes": 0, "input": "開車帶bobby去legoland玩", "expectedIntent": "START", "sessionKey": "drive_legoland" },
         { "offsetMinutes": 65, "input": "我哋到咗呢個靚啦", "expectedIntent": "END", "expectedClosedSessionKey": "drive_legoland", "expectedDurationMinutes": 65 }

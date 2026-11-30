@@ -99,37 +99,21 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     }
 
     val voiceManager = remember { VoiceCaptureManager(context, vm.logger) }
-    val audioRecorder = remember { com.timetracker.app.voice.AudioClipRecorder(context, vm.logger) }
     DisposableEffect(Unit) {
-        onDispose {
-            voiceManager.destroy()
-            audioRecorder.cancel()
-        }
+        onDispose { voiceManager.destroy() }
     }
 
     fun startVoiceCapture() {
-        if (aiEngineMode == com.timetracker.app.domain.AiEngineMode.CLOUD_FLASH_LITE) {
-            audioRecorder.startRecording().fold(
-                onSuccess = {
-                    vm.setListening(true)
-                    vm.onPartialTranscript("Recording audio... Tap mic again to send")
-                },
-                onFailure = { err ->
-                    vm.setError(err.message ?: "Unable to start audio recorder.")
-                }
-            )
-        } else {
-            vm.setListening(true)
-            voiceManager.startListening(
-                language = voiceLanguage,
-                onPartial = { vm.onPartialTranscript(it) },
-                onFinalResult = { vm.parseTranscript(it) },
-                onError = { err ->
-                    vm.setError(err)
-                    vm.logger.warn("UI", "Voice capture ended with error", mapOf("error" to err))
-                }
-            )
-        }
+        vm.setListening(true)
+        voiceManager.startListening(
+            language = voiceLanguage,
+            onPartial = { vm.onPartialTranscript(it) },
+            onFinalResult = { vm.parseTranscript(it) },
+            onError = { err ->
+                vm.setError(err)
+                vm.logger.warn("UI", "Voice capture ended with error", mapOf("error" to err))
+            }
+        )
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -180,11 +164,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             when (selectedTab) {
                 0 -> RecordScreen(
                     state = recordState,
-                    aiEngineLabel = if (aiEngineMode == com.timetracker.app.domain.AiEngineMode.CLOUD_FLASH_LITE) {
-                        "${aiEngineMode.label} • Direct Audio"
-                    } else {
-                        aiEngineMode.label
-                    },
+                    aiEngineLabel = aiEngineMode.label,
                     voiceLanguage = voiceLanguage,
                     activeActivities = activeActivities,
                     recentActivities = recentActivities,
@@ -193,19 +173,8 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                     onOpenSettings = { showSettings = true },
                     onToggleMic = {
                         if (recordState.isListening) {
-                            if (audioRecorder.isRecording) {
-                                audioRecorder.stopAndRead().fold(
-                                    onSuccess = { clip ->
-                                        vm.parseAudioClip(clip.bytes, clip.mimeType, clip.durationMs)
-                                    },
-                                    onFailure = { err ->
-                                        vm.setError(err.message ?: "Failed to read audio recording.")
-                                    }
-                                )
-                            } else {
-                                voiceManager.stopListening()
-                                vm.setListening(false)
-                            }
+                            voiceManager.stopListening()
+                            vm.setListening(false)
                         } else {
                             val hasPerm = ContextCompat.checkSelfPermission(
                                 context,

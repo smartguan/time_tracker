@@ -57,14 +57,6 @@ enum class AiEngineMode(val label: String) {
 
 interface LlmTransport {
     suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String
-
-    suspend fun generateJsonFromAudio(
-        mode: AiEngineMode,
-        apiKey: String,
-        prompt: String,
-        audioBytes: ByteArray,
-        mimeType: String
-    ): String = throw UnsupportedOperationException("Multimodal audio is only supported in Cloud Gemini mode.")
 }
 
 class OnDeviceGeminiNanoTransport(
@@ -104,35 +96,12 @@ class OnDeviceGeminiNanoTransport(
 class GeminiHttpTransport : LlmTransport {
     private val modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
 
-    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
-        sendParts(apiKey, JSONArray().put(JSONObject().put("text", prompt)))
-
-    override suspend fun generateJsonFromAudio(
-        mode: AiEngineMode,
-        apiKey: String,
-        prompt: String,
-        audioBytes: ByteArray,
-        mimeType: String
-    ): String {
-        val b64 = java.util.Base64.getEncoder().encodeToString(audioBytes)
-        val parts = JSONArray()
-            .put(JSONObject().put("text", prompt))
-            .put(
-                JSONObject().put(
-                    "inlineData",
-                    JSONObject()
-                        .put("mimeType", mimeType)
-                        .put("data", b64)
-                )
-            )
-        return sendParts(apiKey, parts)
-    }
-
-    private suspend fun sendParts(apiKey: String, contentParts: JSONArray): String = withContext(Dispatchers.IO) {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             throw IllegalStateException("Cloud mode selected, but no Gemini API key is set. Tap Settings → App → Get Free API Key.")
         }
 
+        val contentParts = JSONArray().put(JSONObject().put("text", prompt))
         var lastError: Exception? = null
         for (attempt in 0 until 2) {
             if (attempt > 0) Thread.sleep(2000L)
@@ -202,19 +171,6 @@ class HybridLlmTransport(
         return when (mode) {
             AiEngineMode.ON_DEVICE_NANO -> nanoTransport.generateJson(mode, apiKey, prompt)
             AiEngineMode.CLOUD_FLASH_LITE -> cloudTransport.generateJson(mode, apiKey, prompt)
-        }
-    }
-
-    override suspend fun generateJsonFromAudio(
-        mode: AiEngineMode,
-        apiKey: String,
-        prompt: String,
-        audioBytes: ByteArray,
-        mimeType: String
-    ): String {
-        return when (mode) {
-            AiEngineMode.ON_DEVICE_NANO -> throw UnsupportedOperationException("On-Device Gemini Nano requires speech-to-text mode.")
-            AiEngineMode.CLOUD_FLASH_LITE -> cloudTransport.generateJsonFromAudio(mode, apiKey, prompt, audioBytes, mimeType)
         }
     }
 }
@@ -378,44 +334,6 @@ class LlmSemanticEngine(
             parseInterpretationJson(rawJson, fallbackTranscript = cleaned, localizedNow = localizedNow)
         }.onFailure { ex ->
             logger.error("LlmEngine", "LLM semantic interpretation failed", ex, mapOf("raw" to cleaned))
-        }
-    }
-
-    /**
-     * Direct multimodal audio-to-Gemini classification: sends the recorded audio clip alongside
-     * KNOWN PERSONS and ACTIVE ACTIVITIES so Gemini hears the user's voice with full context,
-     * avoiding blind OS ASR errors on proper nouns and mixed Cantonese/English.
-     */
-    suspend fun interpretAudio(
-        mode: AiEngineMode = AiEngineMode.CLOUD_FLASH_LITE,
-        apiKey: String,
-        audioBytes: ByteArray,
-        mimeType: String = "audio/mp4",
-        activeActivities: List<AttentionActivityDocument>,
-        existingPersons: List<PersonDocument>,
-        now: ZonedDateTime = ZonedDateTime.now(),
-        zoneId: ZoneId = now.zone,
-        locale: Locale = Locale.getDefault()
-    ): Result<LlmInterpretation> {
-        if (audioBytes.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Recorded audio clip is empty."))
-        }
-
-        val localizedNow = now.withZoneSameInstant(zoneId)
-        val basePrompt = buildClassificationPrompt(
-            cleaned = "[LISTEN TO THE ATTACHED AUDIO CLIP — transcribe it accurately using KNOWN PERSONS and ACTIVE ACTIVITIES context, and include a \"transcript\" field in your JSON response with the exact spoken words in their original language (Cantonese/English/Mandarin/mixed).]",
-            activeActivities = activeActivities,
-            existingPersons = existingPersons,
-            localizedNow = localizedNow,
-            zoneId = zoneId,
-            locale = locale
-        )
-
-        return runCatching {
-            val rawJson = transport.generateJsonFromAudio(mode, apiKey, basePrompt, audioBytes, mimeType)
-            parseInterpretationJson(rawJson, fallbackTranscript = "", localizedNow = localizedNow)
-        }.onFailure { ex ->
-            logger.error("LlmEngine", "Multimodal audio interpretation failed", ex, mapOf("bytes" to audioBytes.size))
         }
     }
 
