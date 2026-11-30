@@ -266,19 +266,19 @@ fun ObserveScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 KpiCard(
-                    label = "Tracked (${String.format(Locale.ROOT, "%.1f%%", trackedPct)})",
+                    label = "Clock Time (${String.format(Locale.ROOT, "%.1f%%", trackedPct)})",
                     value = "${TimeWindowAnalytics.formatDuration(analytics.totalMinutes)} / ${TimeWindowAnalytics.formatDuration(analytics.windowTotalMinutes)}",
                     modifier = Modifier.weight(1.25f)
                 )
                 KpiCard(
-                    label = "Attention$multiplierLabel",
+                    label = "Attention Given$multiplierLabel",
                     value = TimeWindowAnalytics.formatDuration(analytics.totalAttentionMinutes),
-                    modifier = Modifier.weight(0.95f)
+                    modifier = Modifier.weight(1.0f)
                 )
                 KpiCard(
                     label = "Top Person",
                     value = analytics.topCategoryName,
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(0.85f)
                 )
             }
         }
