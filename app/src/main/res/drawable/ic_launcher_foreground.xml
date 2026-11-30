@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle inner dial plate -->
+    <path
+        android:fillColor="#1AFFFFFF"
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z" />
+
+    <!-- Multi-person Attention Ring segments (radius 27 around center 54,54; inside 66dp safe zone) -->
+    <!-- Segment 1: Top-Right (Sky Blue - Self) ~110 deg -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:pathData="M54,27 A27,27 0 0,1 79.37,63.23" />
+
+    <!-- Segment 2: Bottom-Right (Emerald - Son/Family) ~95 deg -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34D399"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:pathData="M73.5,72.6 A27,27 0 0,1 35.8,73.9" />
+
+    <!-- Segment 3: Left (Pink - Spouse/Loved Ones) ~80 deg -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F472B6"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:pathData="M29.4,65.1 A27,27 0 0,1 36.2,33.7" />
+
+    <!-- Segment 4: Top-Left accent (Amber) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FBBF24"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:pathData="M43.8,29.0 A27,27 0 0,1 46.2,28.1" />
+
+    <!-- Crisp white clock hands (10:10 aesthetic) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:pathData="M54,54 L43.5,45.5" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M54,54 L66.5,43.5" />
+
+    <!-- Focal center dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,50.5 A3.5,3.5 0 1,1 53.99,50.5 Z" />
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M54,52.3 A1.7,1.7 0 1,1 53.99,52.3 Z" />
+</vector>

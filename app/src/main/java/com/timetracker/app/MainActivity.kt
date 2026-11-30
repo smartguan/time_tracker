@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.timetracker.app.ui.TimeTrackerViewModel
@@ -150,9 +151,11 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
         Triple("Recommend", Icons.Default.Lightbulb, 2)
     )
 
-    val selfFirstName = remember(allPersons) {
+    val selfPerson = remember(allPersons) {
         allPersons.firstOrNull { it.relationshipToUser.equals("Self", ignoreCase = true) }
-            ?.name
+    }
+    val selfFirstName = remember(selfPerson) {
+        selfPerson?.name
             ?.trim()
             ?.split(Regex("\\s+"))
             ?.firstOrNull()
@@ -163,7 +166,22 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(appBarTitle) },
+                title = {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (selfPerson != null) {
+                            com.timetracker.app.ui.components.PersonAvatar(
+                                name = selfPerson.name,
+                                profilePicPath = selfPerson.profilePic,
+                                colorHex = selfPerson.colorHex,
+                                size = 32.dp
+                            )
+                        }
+                        Text(appBarTitle)
+                    }
+                },
                 actions = {
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")

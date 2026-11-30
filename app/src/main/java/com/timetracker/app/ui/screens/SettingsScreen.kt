@@ -351,6 +351,19 @@ private fun AppSettingsTab(
                         )
                     } else "Collecting…"
 
+                    var showStorageDialog by remember { mutableStateOf(false) }
+                    val storageBreakdown by androidx.compose.runtime.produceState(
+                        initialValue = com.timetracker.app.domain.StorageUsageBreakdown(),
+                        key1 = usageSummary
+                    ) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.timetracker.app.domain.StorageUsageInspector.inspect(
+                                filesDir = context.filesDir,
+                                cacheDir = context.cacheDir
+                            )
+                        }
+                    }
+
                     MetricRow(
                         label = "Avg LLM Tokens / Day",
                         value = avgTokensLabel
@@ -363,6 +376,33 @@ private fun AppSettingsTab(
                         label = "Avg Battery Usage / Day",
                         value = avgBatteryLabel
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showStorageDialog = true }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Storage Usage",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${com.timetracker.app.domain.StorageUsageInspector.formatBytes(storageBreakdown.totalBytes)} ›",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (showStorageDialog) {
+                        StorageBreakdownDialog(
+                            breakdown = storageBreakdown,
+                            onDismiss = { showStorageDialog = false }
+                        )
+                    }
 
                     val latencyText = if (usageSummary.avgProcessingMs > 0L) {
                         String.format(java.util.Locale.US, "%.2fs avg LLM latency", usageSummary.avgProcessingMs / 1000.0)
@@ -463,6 +503,111 @@ private fun MetricRow(label: String, value: String) {
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+@Composable
+private fun StorageBreakdownDialog(
+    breakdown: com.timetracker.app.domain.StorageUsageBreakdown,
+    onDismiss: () -> Unit
+) {
+    val dbBuckets = breakdown.buckets.filter { it.category == "DB Table" }
+    val logBuckets = breakdown.buckets.filter { it.category == "System Log" }
+    val otherBuckets = breakdown.buckets.filter { it.category != "DB Table" && it.category != "System Log" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Storage Breakdown") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Total: ${com.timetracker.app.domain.StorageUsageInspector.formatBytes(breakdown.totalBytes)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Text(
+                    text = "DB Tables (${com.timetracker.app.domain.StorageUsageInspector.formatBytes(breakdown.dbTablesBytes)})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                dbBuckets.forEach { bucket ->
+                    StorageBucketRow(bucket = bucket, totalBytes = breakdown.totalBytes)
+                }
+
+                if (logBuckets.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "System Logs (${com.timetracker.app.domain.StorageUsageInspector.formatBytes(breakdown.systemLogBytes)})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    logBuckets.forEach { bucket ->
+                        StorageBucketRow(bucket = bucket, totalBytes = breakdown.totalBytes)
+                    }
+                }
+
+                if (otherBuckets.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Media & Cache",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    otherBuckets.forEach { bucket ->
+                        StorageBucketRow(bucket = bucket, totalBytes = breakdown.totalBytes)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StorageBucketRow(
+    bucket: com.timetracker.app.domain.StorageBucket,
+    totalBytes: Long
+) {
+    val pct = if (totalBytes > 0L) ((bucket.bytes.toDouble() / totalBytes.toDouble()) * 100.0).toInt() else 0
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = bucket.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            val countSuffix = bucket.itemCount?.let { "$it items · " } ?: ""
+            Text(
+                text = "$countSuffix${bucket.fileName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = com.timetracker.app.domain.StorageUsageInspector.formatBytes(bucket.bytes),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "$pct%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

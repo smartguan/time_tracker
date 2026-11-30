@@ -435,4 +435,28 @@ class TimeTrackerDomainTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun storageUsageInspector_reportsDbTablesSystemLogsAndAvatars() = runTest {
+        val tempRoot = Files.createTempDirectory("attention_storage_test").toFile()
+        try {
+            val nosqlDir = tempRoot.resolve("nosql")
+            val store = JsonFileAttentionStore(nosqlDir)
+            store.upsertPerson(PersonDocument(id = "p-1", name = "Seth", relationshipToUser = "Self"))
+            store.insertLog(com.timetracker.app.data.local.AppLogEntity(level = "INFO", tag = "Test", message = "Hello"))
+
+            val avatarsDir = tempRoot.resolve("avatars").apply { mkdirs() }
+            avatarsDir.resolve("self.jpg").writeBytes(ByteArray(2048) { 1 })
+
+            val breakdown = com.timetracker.app.domain.StorageUsageInspector.inspect(tempRoot)
+            assertTrue(breakdown.dbTablesBytes > 0L)
+            assertTrue(breakdown.systemLogBytes > 0L)
+            assertEquals(1, breakdown.buckets.first { it.fileName == "persons.json" }.itemCount)
+            assertEquals(1, breakdown.buckets.first { it.fileName == "app_logs.json" }.itemCount)
+            assertEquals(2048L, breakdown.buckets.first { it.fileName == "avatars/" }.bytes)
+            assertTrue(breakdown.totalBytes >= breakdown.dbTablesBytes + breakdown.systemLogBytes + 2048L)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
