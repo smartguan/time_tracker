@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -98,7 +99,7 @@ fun RecordScreen(
     onDismissPending: () -> Unit,
     onEndActiveNow: (String) -> Unit,
     onDebugCopied: (String) -> Unit,
-    onCorrectActivity: (String, String, String, String, String) -> Unit,
+    onCorrectActivity: (String, String, String, String, String, Long?) -> Unit,
     onDeleteActivity: (String) -> Unit,
     onSeedDemo: () -> Unit
 ) {
@@ -575,15 +576,38 @@ fun RecordScreen(
 
     editingActivity?.let { act ->
         val initialPeople = formatPeople(act)
+        val isCompleted = act.endTimestampUtc != null
+        val initialDurationMins = act.durationMinutes.coerceAtLeast(1L)
         var peopleDraft by remember(act.id) { mutableStateOf(initialPeople) }
         var actionDraft by remember(act.id) { mutableStateOf(act.actionType) }
         var detailDraft by remember(act.id) { mutableStateOf(act.details) }
+        var hoursDraft by remember(act.id) { mutableStateOf((initialDurationMins / 60L).toString()) }
+        var minutesDraft by remember(act.id) { mutableStateOf((initialDurationMins % 60L).toString()) }
+
+        val parsedHours = hoursDraft.toLongOrNull()?.coerceIn(0L, 24L) ?: 0L
+        val parsedMins = minutesDraft.toLongOrNull()?.coerceIn(0L, 59L) ?: 0L
+        val editedTotalMins = (parsedHours * 60L) + parsedMins
+        val durationValid = !isCompleted || editedTotalMins >= 1L
+
+        val durationPresets = listOf(
+            "15m" to 15L,
+            "30m" to 30L,
+            "45m" to 45L,
+            "1h" to 60L,
+            "1.5h" to 90L,
+            "2h" to 120L
+        )
 
         AlertDialog(
             onDismissRequest = { editingActivity = null },
-            title = { Text("Correct Classification") },
+            title = { Text("Edit Activity") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (existingPeopleNames.isNotEmpty()) {
                         val selectedPeople = parsePeopleNames(peopleDraft)
                         Text(
@@ -638,15 +662,94 @@ fun RecordScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (isCompleted) {
+                        Text(
+                            text = "Duration",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            durationPresets.forEach { (label, presetMins) ->
+                                FilterChip(
+                                    selected = editedTotalMins == presetMins,
+                                    onClick = {
+                                        hoursDraft = (presetMins / 60L).toString()
+                                        minutesDraft = (presetMins % 60L).toString()
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = hoursDraft,
+                                onValueChange = { input ->
+                                    hoursDraft = input.filter { it.isDigit() }.take(2)
+                                },
+                                label = { Text("Hours") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = minutesDraft,
+                                onValueChange = { input ->
+                                    minutesDraft = input.filter { it.isDigit() }.take(2)
+                                },
+                                label = { Text("Minutes") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        val previewStartZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone)
+                        val previewEndZdt = Instant.ofEpochMilli(
+                            act.startTimestampUtc + (editedTotalMins.coerceAtLeast(1L) * 60_000L)
+                        ).atZone(zone)
+                        val previewText = if (previewStartZdt.toLocalDate() == previewEndZdt.toLocalDate()) {
+                            "${previewStartZdt.format(dateFormatter)} · ${previewStartZdt.format(timeFormatter)} – ${previewEndZdt.format(timeFormatter)}"
+                        } else {
+                            "${previewStartZdt.format(dateFormatter)}, ${previewStartZdt.format(timeFormatter)} – ${previewEndZdt.format(dateFormatter)}, ${previewEndZdt.format(timeFormatter)}"
+                        }
+                        Text(
+                            text = if (durationValid) {
+                                "$previewText (${TimeWindowAnalytics.formatDuration(editedTotalMins)})"
+                            } else {
+                                "Duration must be at least 1 minute"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (durationValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onCorrectActivity(act.id, initialPeople, peopleDraft, actionDraft, detailDraft)
+                        onCorrectActivity(
+                            act.id,
+                            initialPeople,
+                            peopleDraft,
+                            actionDraft,
+                            detailDraft,
+                            if (isCompleted) editedTotalMins else null
+                        )
                         editingActivity = null
                     },
-                    enabled = peopleDraft.isNotBlank() && actionDraft.isNotBlank() && detailDraft.isNotBlank()
+                    enabled = peopleDraft.isNotBlank() && actionDraft.isNotBlank() && detailDraft.isNotBlank() && durationValid
                 ) {
                     Text("Save")
                 }

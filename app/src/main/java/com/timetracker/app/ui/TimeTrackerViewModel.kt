@@ -562,7 +562,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         oldPeopleLabel: String,
         newPeopleInput: String,
         newActionType: String,
-        newDetails: String
+        newDetails: String,
+        newDurationMinutes: Long? = null
     ) {
         val parsedNewPeople = parsePeopleNames(newPeopleInput)
         val action = newActionType.trim()
@@ -585,26 +586,53 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
 
+                val updatedEndMs = if (target.endTimestampUtc != null && newDurationMinutes != null && newDurationMinutes >= 1L) {
+                    target.startTimestampUtc + (newDurationMinutes * 60_000L)
+                } else {
+                    target.endTimestampUtc
+                }
+                val updatedTrace = if (updatedEndMs != target.endTimestampUtc && updatedEndMs != null) {
+                    runCatching { JSONObject(target.debugTraceJson) }
+                        .getOrElse { JSONObject() }
+                        .apply {
+                            put("endIso", Instant.ofEpochMilli(updatedEndMs).atZone(ZoneId.systemDefault()).toString())
+                            put("durationMinutes", (updatedEndMs - target.startTimestampUtc) / 60_000L)
+                            put("durationEditedManually", true)
+                        }.toString()
+                } else {
+                    target.debugTraceJson
+                }
+
                 store.upsertActivity(
                     target.copy(
                         personIds = resolvedPersons.map { it.id },
                         actionType = action,
-                        details = detail
+                        details = detail,
+                        endTimestampUtc = updatedEndMs,
+                        debugTraceJson = updatedTrace
                     )
                 )
                 app.semanticEngine.pruneUnreferencedPersons()
                 val newPath = "${formatPeopleLabel(resolvedPersons.map { it.name })} → $action → $detail"
                 logger.info(
                     "Record",
-                    "User corrected activity classification",
-                    mapOf("activityId" to activityId, "oldPeople" to oldPeopleLabel, "newPath" to newPath)
+                    "User updated activity",
+                    mapOf(
+                        "activityId" to activityId,
+                        "oldPeople" to oldPeopleLabel,
+                        "newPath" to newPath,
+                        "durationMinutes" to (newDurationMinutes ?: target.durationMinutes)
+                    )
                 )
+                val durationSuffix = if (updatedEndMs != null) {
+                    " (${TimeWindowAnalytics.formatDuration((updatedEndMs - target.startTimestampUtc) / 60_000L)})"
+                } else ""
                 _recordState.update {
-                    it.copy(statusMessage = "Updated to $newPath", errorMessage = null)
+                    it.copy(statusMessage = "Updated: $newPath$durationSuffix", errorMessage = null)
                 }
             }.onFailure { ex ->
-                logger.error("Record", "Failed to correct classification", ex)
-                _recordState.update { it.copy(errorMessage = "Correction failed: ${ex.message}") }
+                logger.error("Record", "Failed to update activity", ex)
+                _recordState.update { it.copy(errorMessage = "Update failed: ${ex.message}") }
             }
         }
     }
