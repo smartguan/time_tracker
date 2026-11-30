@@ -251,6 +251,9 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
                 )
                 2 -> RecommendScreen(
                     state = recommendState,
+                    onSelectPreset = vm::selectRecommendWindowPreset,
+                    onShiftAnchor = vm::shiftRecommendAnchorDate,
+                    onSetCustomRange = vm::setRecommendCustomRange,
                     onRequestGeminiResearch = vm::requestGeminiResearch
                 )
             }

@@ -67,6 +67,10 @@ data class ObserveUiState(
 )
 
 data class RecommendUiState(
+    val preset: TimeWindowPreset = TimeWindowPreset.DAILY,
+    val anchorDate: LocalDate = LocalDate.now(),
+    val customStart: LocalDate = LocalDate.now().minusDays(6),
+    val customEnd: LocalDate = LocalDate.now(),
     val snapshot: FactualSnapshot = FactualSnapshot(0, 0, 0, 0, 0, "None", 0, 0, 0),
     val onDeviceItems: List<RecommendationItem> = emptyList(),
     val aiItems: List<RecommendationItem> = emptyList(),
@@ -85,6 +89,15 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     val recordState: StateFlow<RecordUiState> = _recordState.asStateFlow()
 
     private val _windowConfig = MutableStateFlow(
+        WindowConfig(
+            preset = TimeWindowPreset.DAILY,
+            anchorDate = LocalDate.now(),
+            customStart = LocalDate.now().minusDays(6),
+            customEnd = LocalDate.now()
+        )
+    )
+
+    private val _recommendWindowConfig = MutableStateFlow(
         WindowConfig(
             preset = TimeWindowPreset.DAILY,
             anchorDate = LocalDate.now(),
@@ -136,6 +149,21 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         store.observeCompletedActivitiesInRange(fromMs, toMs)
     }
 
+    private val recommendWindowActivitiesFlow = _recommendWindowConfig.flatMapLatest { cfg ->
+        val zone = ZoneId.systemDefault()
+        val (fromMs, toMs) = TimeWindowAnalytics.computeRange(
+            preset = cfg.preset,
+            anchorDate = cfg.anchorDate,
+            customStart = cfg.customStart,
+            customEnd = cfg.customEnd,
+            zoneId = zone
+        )
+        store.observeCompletedActivitiesInRange(fromMs, toMs)
+    }
+
+    private val recommendWindowActivities: StateFlow<List<AttentionActivityDocument>> = recommendWindowActivitiesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val observeState: StateFlow<ObserveUiState> = combine(
         _windowConfig,
         windowActivitiesFlow,
@@ -161,14 +189,19 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ObserveUiState())
 
     val recommendState: StateFlow<RecommendUiState> = combine(
-        windowActivitiesFlow,
+        _recommendWindowConfig,
+        recommendWindowActivitiesFlow,
         allPersons,
         _aiRecommendations
-    ) { activities, persons, aiTriple ->
+    ) { cfg, activities, persons, aiTriple ->
         val zone = ZoneId.systemDefault()
         val snapshot = app.recommendationEngine.buildFactualSnapshot(activities, persons, zone)
         val onDevice = app.recommendationEngine.generateOnDeviceRecommendations(snapshot)
         RecommendUiState(
+            preset = cfg.preset,
+            anchorDate = cfg.anchorDate,
+            customStart = cfg.customStart,
+            customEnd = cfg.customEnd,
             snapshot = snapshot,
             onDeviceItems = onDevice,
             aiItems = aiTriple.first,
@@ -659,26 +692,73 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         _windowConfig.update { it.copy(preset = TimeWindowPreset.CUSTOM, customStart = start, customEnd = end) }
     }
 
-    // --- Recommend Actions ---
+    // --- Recommend Window & AI Actions ---
+    fun selectRecommendWindowPreset(preset: TimeWindowPreset) {
+        _recommendWindowConfig.update { it.copy(preset = preset) }
+        _aiRecommendations.update { Triple(it.first, it.second, null) }
+    }
+
+    fun shiftRecommendAnchorDate(delta: Long) {
+        _recommendWindowConfig.update { cfg ->
+            val next = when (cfg.preset) {
+                TimeWindowPreset.DAILY -> cfg.anchorDate.plusDays(delta)
+                TimeWindowPreset.WEEKLY -> cfg.anchorDate.plusWeeks(delta)
+                TimeWindowPreset.MONTHLY -> cfg.anchorDate.plusMonths(delta)
+                TimeWindowPreset.YEARLY -> cfg.anchorDate.plusYears(delta)
+                TimeWindowPreset.CUSTOM -> cfg.anchorDate
+            }
+            cfg.copy(anchorDate = next)
+        }
+        _aiRecommendations.update { Triple(it.first, it.second, null) }
+    }
+
+    fun setRecommendCustomRange(start: LocalDate, end: LocalDate) {
+        _recommendWindowConfig.update { it.copy(preset = TimeWindowPreset.CUSTOM, customStart = start, customEnd = end) }
+        _aiRecommendations.update { Triple(it.first, it.second, null) }
+    }
+
     fun requestGeminiResearch() {
         val key = _geminiApiKey.value.trim()
         if (key.isBlank()) {
             _aiRecommendations.value = Triple(emptyList(), false, "Add a Gemini API key in Settings (top-right) to enable AI research synthesis.")
             return
         }
-        val snapshot = recommendState.value.snapshot
-        val analytics = observeState.value.analytics
-        if (snapshot.sessionCount == 0) {
-            _aiRecommendations.value = Triple(emptyList(), false, "Log activities first so recommendations stay strictly factual.")
+        val cfg = _recommendWindowConfig.value
+        val zone = ZoneId.systemDefault()
+        val (fromMs, toMs) = TimeWindowAnalytics.computeRange(
+            preset = cfg.preset,
+            anchorDate = cfg.anchorDate,
+            customStart = cfg.customStart,
+            customEnd = cfg.customEnd,
+            zoneId = zone
+        )
+        val windowMinutes = ((toMs - fromMs) / 60_000L).coerceAtLeast(1L)
+        val persons = allPersons.value
+        val activities = recommendWindowActivities.value
+        if (activities.isEmpty()) {
+            _aiRecommendations.value = Triple(emptyList(), false, "No completed activities in this time window. Pick another window or log activities first.")
             return
         }
+        val snapshot = app.recommendationEngine.buildFactualSnapshot(activities, persons, zone)
+        val analytics = TimeWindowAnalytics.analyze(activities, persons, cfg.preset, zone, windowMinutes)
+        val windowLabel = when (cfg.preset) {
+            TimeWindowPreset.DAILY -> "${cfg.anchorDate} (Daily)"
+            TimeWindowPreset.WEEKLY -> "Week of ${cfg.anchorDate} (Weekly)"
+            TimeWindowPreset.MONTHLY -> "${cfg.anchorDate.month} ${cfg.anchorDate.year} (Monthly)"
+            TimeWindowPreset.YEARLY -> "${cfg.anchorDate.year} (Yearly)"
+            TimeWindowPreset.CUSTOM -> "${cfg.customStart} → ${cfg.customEnd} (Custom)"
+        }
+
         viewModelScope.launch {
             _aiRecommendations.value = Triple(_aiRecommendations.value.first, true, null)
             val result = app.recommendationEngine.fetchGeminiResearchRecommendations(
                 apiKey = key,
                 snapshot = snapshot,
                 analytics = analytics,
-                persons = allPersons.value,
+                persons = persons,
+                activities = activities,
+                windowLabel = windowLabel,
+                zoneId = zone,
                 onMetricRecorded = { metric -> store.insertRecommendationMetric(metric) }
             )
             result.fold(

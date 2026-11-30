@@ -202,14 +202,22 @@ class RecommendationEngine(
         snapshot: FactualSnapshot,
         analytics: WindowAnalytics,
         persons: List<PersonDocument> = emptyList(),
+        activities: List<AttentionActivityDocument> = emptyList(),
+        windowLabel: String = "",
+        zoneId: ZoneId = ZoneId.systemDefault(),
         onMetricRecorded: (suspend (com.timetracker.app.data.local.RecommendationMetricDocument) -> Unit)? = null
     ): Result<List<RecommendationItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val processingStartTs = System.currentTimeMillis()
             val modelId = "gemini-3.5-flash-lite"
+            val personById = persons.associateBy { it.id }
             val personByName = persons.associateBy { it.name.lowercase() }
             val includedLowerNames = mutableSetOf<String>()
+            val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+            val sortedActivities = activities.sortedBy { it.startTimestampUtc }.takeLast(200)
+
             val factsJson = JSONObject().apply {
+                if (windowLabel.isNotBlank()) put("timeWindow", windowLabel)
                 put("userSelfName", snapshot.userSelfName)
                 put("clockTimeMinutes", analytics.totalMinutes)
                 put("attentionGivenMinutes", analytics.totalAttentionMinutes)
@@ -256,14 +264,30 @@ class RecommendationEngine(
                         }
                     }
                 })
+                put("activities", JSONArray().apply {
+                    sortedActivities.forEach { act ->
+                        val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zoneId)
+                        val endZdt = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zoneId) }
+                        val actPeople = act.personIds.mapNotNull { personById[it]?.name }.ifEmpty { listOf(snapshot.userSelfName) }
+                        put(JSONObject().apply {
+                            put("date", startZdt.toLocalDate().toString())
+                            put("startTime", startZdt.format(timeFmt))
+                            put("endTime", endZdt?.format(timeFmt) ?: "")
+                            put("durationMinutes", act.durationMinutes)
+                            put("people", JSONArray(actPeople))
+                            put("actionType", act.actionType)
+                            put("details", act.details)
+                        })
+                    }
+                })
             }
 
             val prompt = """
                 You are a strictly evidence-based attention & time optimization coach.
                 RULES:
-                1. Base EVERY insight strictly on the factual JSON below. Do NOT invent activities or numbers.
+                1. Base EVERY insight strictly on the factual JSON below (including the chronological `activities` list in `timeWindow`). Do NOT invent activities or numbers.
                 2. IMPORTANT IDENTITY CONTEXT: The person in `peopleContext` with `"isUserSelf": true` (name: "${snapshot.userSelfName}") IS the user themselves (representing their solo/personal activities like work, sleep, rest, self-care). NEVER treat "${snapshot.userSelfName}" as a separate third person, and use each other person's `relationshipToUser` accurately (e.g., Son, Spouse).
-                3. Understand the two metrics: `clockTimeMinutes` is absolute wall-clock time; `attentionGivenMinutes` is scaled attention delivered across all participating people (`attentionMultiplier` shows leverage when serving multiple people simultaneously).
+                3. Analyze patterns across the individual `activities` (timing, transitions, routines, caregiving vs solo balance, late-night habits) as well as the two metrics: `clockTimeMinutes` (absolute wall-clock time) and `attentionGivenMinutes` (scaled attention across all participating people).
                 4. Pair each recommendation with a real, legitimate peer-reviewed study or recognized medical/scientific guideline.
                 5. Return ONLY a JSON array of 2-3 objects with exact keys:
                    "title", "severity" ("HIGH"|"MEDIUM"|"INFO"), "factualEvidence", "actionableIdea", "researchCitation".
