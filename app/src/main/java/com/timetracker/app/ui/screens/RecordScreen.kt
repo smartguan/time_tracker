@@ -1,11 +1,20 @@
 package com.timetracker.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BugReport
@@ -33,23 +40,26 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,9 +72,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -104,6 +119,7 @@ fun RecordScreen(
     onSeedDemo: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val personMap = allPersons.associateBy { it.id }
     val existingPeopleNames = remember(allPersons) {
         allPersons
@@ -112,6 +128,7 @@ fun RecordScreen(
             .sortedWith(compareBy<String> { it.equals("Self", ignoreCase = true) }.thenBy { it.lowercase(Locale.ROOT) })
     }
     var editingActivity by remember { mutableStateOf<AttentionActivityDocument?>(null) }
+    var showInfoTooltip by remember { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
     val dateFormatter = DateTimeFormatter.ofPattern("MMM d", locale)
@@ -125,15 +142,41 @@ fun RecordScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (state.isListening) 1.18f else 1f,
+    val infiniteTransition = rememberInfiniteTransition(label = "micAnimations")
+    val idleBreath by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.09f,
         animationSpec = infiniteRepeatable(
-            animation = tween(700),
+            animation = tween(1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulseScale"
+        label = "idleBreath"
+    )
+    val listenPulseOuter by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.34f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "listenPulseOuter"
+    )
+    val listenPulseInner by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "listenPulseInner"
+    )
+
+    val micInteractionSource = remember { MutableInteractionSource() }
+    val isMicPressed by micInteractionSource.collectIsPressedAsState()
+    val micPressScale by animateFloatAsState(
+        targetValue = if (isMicPressed) 0.91f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+        label = "micPressScale"
     )
 
     fun formatPeople(act: AttentionActivityDocument): String =
@@ -144,143 +187,248 @@ fun RecordScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (state.errorMessage != null) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = state.errorMessage,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(14.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
         }
 
-        // Voice Recorder Card FIRST — always in immediate thumb reach for voice Start & End
+        // Playful, minimal Voice Recorder Hero Card
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            val cardGradient = if (state.isListening) {
+                Brush.linearGradient(listOf(Color(0xFFFFF1F2), Color(0xFFFCE7F3)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFEEF2FF), Color(0xFFE0F2FE)))
+            }
+            val orbGradient = if (state.isListening) {
+                Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFEC4899)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF6366F1), Color(0xFF8B5CF6)))
+            }
+            val haloColor = if (state.isListening) Color(0xFFEC4899) else Color(0xFF6366F1)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(cardGradient)
+                    .border(
+                        width = 1.dp,
+                        color = haloColor.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(28.dp)
+                    )
             ) {
+                // Top-right Info button with tap-only tooltip
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { showInfoTooltip = !showInfoTooltip },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Voice tips & engine info",
+                            tint = haloColor.copy(alpha = 0.65f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showInfoTooltip,
+                        onDismissRequest = { showInfoTooltip = false }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(270.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Voice Tips",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "• Start: \"Playing Minecraft with Bobby\"\n• End: \"Done playing Minecraft\"\n• Supports Cantonese & English",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$aiEngineLabel · ${zone.id}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clickable {
+                                        showInfoTooltip = false
+                                        onOpenSettings()
+                                    }
+                            )
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AssistChip(
-                        onClick = onOpenSettings,
-                        label = { Text("${zone.id} • $aiEngineLabel") }
-                    )
-                    Spacer(Modifier.height(14.dp))
-
-                    Box(contentAlignment = Alignment.Center) {
-                        if (state.isListening) {
-                            Box(
-                                modifier = Modifier
-                                    .size(104.dp)
-                                    .scale(pulseScale)
-                                    .background(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                        CircleShape
-                                    )
-                            )
-                        }
-                        Surface(
-                            onClick = onToggleMic,
-                            enabled = !state.isProcessingLlm,
-                            shape = CircleShape,
-                            color = if (state.isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(84.dp),
-                            shadowElevation = 6.dp
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (state.isProcessingLlm) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 3.dp,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (state.isListening) Icons.Default.Stop else Icons.Default.Mic,
-                                        contentDescription = if (state.isListening) "Stop listening" else "Start voice recording",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(38.dp)
-                                    )
+                    // Playful breathing gradient orb button
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(124.dp)
+                    ) {
+                        // Outer soft halo
+                        Box(
+                            modifier = Modifier
+                                .size(106.dp)
+                                .scale(if (state.isListening) listenPulseOuter else idleBreath)
+                                .background(
+                                    color = haloColor.copy(alpha = if (state.isListening) 0.18f else 0.11f),
+                                    shape = CircleShape
+                                )
+                        )
+                        // Inner ripple halo
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .scale(if (state.isListening) listenPulseInner else (1f + (idleBreath - 1f) * 0.5f))
+                                .background(
+                                    color = haloColor.copy(alpha = if (state.isListening) 0.28f else 0.16f),
+                                    shape = CircleShape
+                                )
+                        )
+                        // Tactile gradient orb
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(86.dp)
+                                .scale(micPressScale)
+                                .shadow(
+                                    elevation = if (isMicPressed) 3.dp else 12.dp,
+                                    shape = CircleShape,
+                                    ambientColor = haloColor,
+                                    spotColor = haloColor
+                                )
+                                .clip(CircleShape)
+                                .background(orbGradient)
+                                .border(2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                .clickable(
+                                    interactionSource = micInteractionSource,
+                                    indication = null,
+                                    enabled = !state.isProcessingLlm
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleMic()
                                 }
+                        ) {
+                            if (state.isProcessingLlm) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (state.isListening) Icons.Default.Stop else Icons.Default.Mic,
+                                    contentDescription = if (state.isListening) "Stop listening" else "Start voice recording",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(40.dp)
+                                )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = when {
-                            state.isProcessingLlm -> "Understanding & classifying with AI..."
-                            state.isListening -> "Listening..."
-                            activeActivities.isNotEmpty() -> "Speak to start or end any activity"
-                            else -> "Tap to speak an activity"
+                            state.isProcessingLlm -> "Understanding…"
+                            state.isListening -> "Listening…"
+                            activeActivities.isNotEmpty() -> "Speak to start or end"
+                            else -> "Tap to speak"
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Start: \"Playing Minecraft with Bobby\" • End: \"Done playing Minecraft\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1E293B)
                     )
 
-                    if (state.liveTranscript.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
+                    AnimatedVisibility(visible = state.liveTranscript.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface
+                            color = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(top = 10.dp)
                         ) {
                             Text(
                                 text = "\"${state.liveTranscript}\"",
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    Row(
+                    // Clean pill text input — no placeholder clutter
+                    OutlinedTextField(
+                        value = state.manualInput,
+                        onValueChange = onManualInputChanged,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = state.manualInput,
-                            onValueChange = onManualInputChanged,
-                            modifier = Modifier.weight(1f),
-                            enabled = !state.isProcessingLlm,
-                            placeholder = { Text("Or type: \"Done playing Minecraft\"") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        IconButton(
-                            onClick = onParseManual,
-                            enabled = state.manualInput.isNotBlank() && !state.isProcessingLlm
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Submit text")
+                        enabled = !state.isProcessingLlm,
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.White.copy(alpha = 0.92f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.78f),
+                            focusedBorderColor = haloColor.copy(alpha = 0.6f),
+                            unfocusedBorderColor = haloColor.copy(alpha = 0.18f)
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Keyboard,
+                                contentDescription = "Type activity",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = onParseManual,
+                                enabled = state.manualInput.isNotBlank() && !state.isProcessingLlm
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Submit text",
+                                    tint = if (state.manualInput.isNotBlank() && !state.isProcessingLlm) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    }
+                    )
                 }
             }
         }
 
-        // Compact Glanceable Active Attention Strip (voice-first, low cognitive load)
+        // Concise Glanceable Active Attention Strip
         if (activeActivities.isNotEmpty()) {
             item {
                 val overloaded = activeActivities.size >= 3
@@ -291,24 +439,32 @@ fun RecordScreen(
                         containerColor = if (overloaded) {
                             MaterialTheme.colorScheme.tertiaryContainer
                         } else {
-                            MaterialTheme.colorScheme.primaryContainer
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
                         }
                     )
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(
+                                        if (overloaded) MaterialTheme.colorScheme.tertiary else Color(0xFF10B981),
+                                        CircleShape
+                                    )
+                            )
                             Text(
                                 text = if (overloaded) {
-                                    "⚡ ${activeActivities.size} active — consider focusing on fewer"
+                                    "In Progress (${activeActivities.size}) · Focus tip: wrap up one"
                                 } else {
-                                    "In Progress (${activeActivities.size}) • Say \"Done <activity>\" to end"
+                                    "In Progress (${activeActivities.size})"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -329,7 +485,7 @@ fun RecordScreen(
                             )
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -386,16 +542,16 @@ fun RecordScreen(
 
         if (state.statusMessage != null && state.pendingRange == null) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    shape = RoundedCornerShape(16.dp),
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = state.statusMessage,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(14.dp)
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -482,7 +638,8 @@ fun RecordScreen(
             }
         } else {
             items(recentActivities, key = { it.id }) { act ->
-                val primaryColor = act.personIds.firstOrNull()?.let { personMap[it]?.colorHex } ?: 0xFF3B82F6L
+                val primaryPerson = act.personIds.firstOrNull()?.let { personMap[it] }
+                val primaryColor = primaryPerson?.colorHex ?: 0xFF3B82F6L
                 val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone)
                 val endZdt = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zone) }
                 val startDateStr = startZdt.format(dateFormatter)
@@ -493,80 +650,136 @@ fun RecordScreen(
                     startZdt.toLocalDate() == endZdt.toLocalDate() -> "$startDateStr · $startStr – $endStr"
                     else -> "$startDateStr, $startStr – ${endZdt.format(dateFormatter)}, $endStr"
                 }
+                var showItemMenu by remember(act.id) { mutableStateOf(false) }
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { editingActivity = act },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(start = 12.dp, top = 11.dp, bottom = 11.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .background(Color(primaryColor), CircleShape)
+                        com.timetracker.app.ui.components.PersonAvatar(
+                            name = primaryPerson?.name ?: formatPeople(act),
+                            profilePicPath = primaryPerson?.profilePic,
+                            colorHex = primaryColor,
+                            size = 36.dp
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { editingActivity = act }
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = formatActivityPath(act),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(primaryColor).copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = TimeWindowAnalytics.formatDuration(act.durationMinutes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(primaryColor),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
-                                text = formatActivityPath(act),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "$timeRangeLabel • ${TimeWindowAnalytics.formatDuration(act.durationMinutes)}",
+                                text = timeRangeLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = "\"${act.originalUtterance}\"",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { editingActivity = act }) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = "Correct people or activity",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = {
-                            val prettyTrace = runCatching {
-                                org.json.JSONObject(act.debugTraceJson).apply {
-                                    put("activityDocument", act.toJson())
-                                    put("resolvedPeople", org.json.JSONArray(act.personIds.mapNotNull { personMap[it]?.name }))
-                                    put("displayPath", formatActivityPath(act))
-                                    put("startTimeLocal", startStr)
-                                    put("endTimeLocal", endStr)
-                                    put("durationMinutes", act.durationMinutes)
-                                }.toString(2)
-                            }.getOrElse {
-                                act.toJson().toString(2)
+                        Box {
+                            IconButton(
+                                onClick = { showItemMenu = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Activity options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(prettyTrace))
-                            onDebugCopied("Copied debug log for ${formatActivityPath(act)}")
-                        }) {
-                            Icon(
-                                Icons.Default.BugReport,
-                                contentDescription = "Copy debug logs",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(onClick = { onDeleteActivity(act.id) }) {
-                            Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = "Delete activity",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            DropdownMenu(
+                                expanded = showItemMenu,
+                                onDismissRequest = { showItemMenu = false }
+                            ) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Edit") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showItemMenu = false
+                                        editingActivity = act
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Copy Debug Log") },
+                                    leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showItemMenu = false
+                                        val prettyTrace = runCatching {
+                                            org.json.JSONObject(act.debugTraceJson).apply {
+                                                put("activityDocument", act.toJson())
+                                                put("resolvedPeople", org.json.JSONArray(act.personIds.mapNotNull { personMap[it]?.name }))
+                                                put("displayPath", formatActivityPath(act))
+                                                put("startTimeLocal", "$startDateStr $startStr")
+                                                put("endTimeLocal", endStr)
+                                                put("durationMinutes", act.durationMinutes)
+                                            }.toString(2)
+                                        }.getOrElse {
+                                            act.toJson().toString(2)
+                                        }
+                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(prettyTrace))
+                                        onDebugCopied("Copied debug log for ${formatActivityPath(act)}")
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showItemMenu = false
+                                        onDeleteActivity(act.id)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
