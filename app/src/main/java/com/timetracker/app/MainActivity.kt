@@ -55,6 +55,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        (application as? TimeTrackerApp)?.batteryUsageTracker?.onForegroundStart()
+    }
+
+    override fun onPause() {
+        (application as? TimeTrackerApp)?.batteryUsageTracker?.onForegroundEnd()
+        super.onPause()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +81,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     val geminiApiKey by vm.geminiApiKey.collectAsState()
     val aiEngineMode by vm.aiEngineMode.collectAsState()
     val voiceLanguage by vm.voiceLanguage.collectAsState()
+    val appUsageSummary by vm.appUsageSummary.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -89,6 +100,7 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             persons = allPersons,
             aiEngineMode = aiEngineMode,
             geminiApiKey = geminiApiKey,
+            appUsageSummary = appUsageSummary,
             onSavePersonProfile = vm::savePersonProfile,
             onSelectAiMode = vm::setAiEngineMode,
             onSaveApiKey = vm::saveGeminiApiKey,

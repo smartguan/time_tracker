@@ -201,9 +201,12 @@ class RecommendationEngine(
         apiKey: String,
         snapshot: FactualSnapshot,
         analytics: WindowAnalytics,
-        persons: List<PersonDocument> = emptyList()
+        persons: List<PersonDocument> = emptyList(),
+        onMetricRecorded: (suspend (com.timetracker.app.data.local.RecommendationMetricDocument) -> Unit)? = null
     ): Result<List<RecommendationItem>> = withContext(Dispatchers.IO) {
         runCatching {
+            val processingStartTs = System.currentTimeMillis()
+            val modelId = "gemini-3.5-flash-lite"
             val personByName = persons.associateBy { it.name.lowercase() }
             val includedLowerNames = mutableSetOf<String>()
             val factsJson = JSONObject().apply {
@@ -269,7 +272,7 @@ class RecommendationEngine(
                 $factsJson
             """.trimIndent()
 
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
@@ -298,6 +301,7 @@ class RecommendationEngine(
                 throw IllegalStateException("Gemini API HTTP $code: ${body.take(400)}")
             }
 
+            val processingEndTs = System.currentTimeMillis()
             val root = JSONObject(body)
             val parts = root.getJSONArray("candidates")
                 .getJSONObject(0)
@@ -317,6 +321,31 @@ class RecommendationEngine(
                 .removeSuffix("```")
                 .trim()
 
+            val usage = root.optJSONObject("usageMetadata")
+            val promptTokens = usage?.optInt("promptTokenCount", 0)?.takeIf { it > 0 }
+                ?: (prompt.length / 4).coerceAtLeast(1)
+            val candidateTokens = usage?.optInt("candidatesTokenCount", 0) ?: 0
+            val thoughtTokens = usage?.optInt("thoughtsTokenCount", 0) ?: 0
+            val outputTokens = (candidateTokens + thoughtTokens).takeIf { it > 0 }
+                ?: (text.length / 4).coerceAtLeast(1)
+            val totalTokens = usage?.optInt("totalTokenCount", 0)?.takeIf { it > 0 }
+                ?: (promptTokens + outputTokens)
+            val estCost = LlmPricing.estimateCostUsdForModel(modelId, promptTokens, outputTokens)
+
+            onMetricRecorded?.invoke(
+                com.timetracker.app.data.local.RecommendationMetricDocument(
+                    createdAtUtc = processingEndTs,
+                    engineMode = AiEngineMode.CLOUD_FLASH_LITE.name,
+                    modelName = modelId,
+                    llmInputTokens = promptTokens,
+                    llmOutputTokens = outputTokens,
+                    llmTokenCount = totalTokens,
+                    estimatedCostUsd = estCost,
+                    processingStartTs = processingStartTs,
+                    processingEndTs = processingEndTs
+                )
+            )
+
             val array = JSONArray(text)
             val results = mutableListOf<RecommendationItem>()
             for (i in 0 until array.length()) {
@@ -330,7 +359,7 @@ class RecommendationEngine(
                     source = "Gemini Research AI"
                 )
             }
-            logger.info("Recommender", "Fetched Gemini AI recommendations", mapOf("count" to results.size))
+            logger.info("Recommender", "Fetched Gemini AI recommendations", mapOf("count" to results.size, "tokens" to totalTokens))
             results
         }.onFailure { ex ->
             logger.error("Recommender", "Gemini AI recommendation call failed", ex)

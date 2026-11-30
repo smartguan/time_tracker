@@ -14,6 +14,9 @@ import java.io.File
  * Local-first NoSQL JSON document store interface for:
  * - `persons.json` (PersonDocument)
  * - `attention_activities.json` (AttentionActivityDocument)
+ * - `activity_metrics.json` (ActivityMetricDocument)
+ * - `recommendation_metrics.json` (RecommendationMetricDocument)
+ * - `battery_metrics.json` (BatteryUsageSampleDocument)
  * - `app_logs.json` (AppLogEntity)
  */
 interface AttentionStore {
@@ -33,6 +36,21 @@ interface AttentionStore {
     suspend fun upsertActivity(activity: AttentionActivityDocument)
     suspend fun deleteActivity(activityId: String)
 
+    // --- Activity Metrics ---
+    fun observeActivityMetrics(): Flow<List<ActivityMetricDocument>>
+    suspend fun getActivityMetrics(): List<ActivityMetricDocument>
+    suspend fun getActivityMetricByActivityId(activityId: String): ActivityMetricDocument?
+    suspend fun upsertActivityMetric(metric: ActivityMetricDocument)
+
+    // --- Recommendation Metrics ---
+    fun observeRecommendationMetrics(): Flow<List<RecommendationMetricDocument>>
+    suspend fun getRecommendationMetrics(): List<RecommendationMetricDocument>
+    suspend fun insertRecommendationMetric(metric: RecommendationMetricDocument)
+
+    // --- Battery Metrics ---
+    fun observeBatteryMetrics(): Flow<List<BatteryUsageSampleDocument>>
+    suspend fun insertBatterySample(sample: BatteryUsageSampleDocument)
+
     // --- Logs ---
     suspend fun insertLog(log: AppLogEntity)
     fun observeLogs(level: String = "ALL", query: String = "", limit: Int = 200): Flow<List<AppLogEntity>>
@@ -40,17 +58,22 @@ interface AttentionStore {
 }
 
 /**
- * File-backed JSON document store persisting `persons.json`, `attention_activities.json`,
- * and `app_logs.json` atomically in the app's private files directory.
+ * File-backed JSON document store persisting all collections atomically in the app's private files directory.
  */
 class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
     private val mutex = Mutex()
     private val personsFile = File(baseDir, "persons.json")
     private val activitiesFile = File(baseDir, "attention_activities.json")
+    private val activityMetricsFile = File(baseDir, "activity_metrics.json")
+    private val recommendationMetricsFile = File(baseDir, "recommendation_metrics.json")
+    private val batteryMetricsFile = File(baseDir, "battery_metrics.json")
     private val logsFile = File(baseDir, "app_logs.json")
 
     private val personsFlow = MutableStateFlow<List<PersonDocument>>(loadPersonsSync())
     private val activitiesFlow = MutableStateFlow<List<AttentionActivityDocument>>(loadActivitiesSync())
+    private val activityMetricsFlow = MutableStateFlow<List<ActivityMetricDocument>>(loadActivityMetricsSync())
+    private val recommendationMetricsFlow = MutableStateFlow<List<RecommendationMetricDocument>>(loadRecommendationMetricsSync())
+    private val batteryMetricsFlow = MutableStateFlow<List<BatteryUsageSampleDocument>>(loadBatteryMetricsSync())
     private val logsFlow = MutableStateFlow<List<AppLogEntity>>(loadLogsSync())
 
     private fun loadPersonsSync(): List<PersonDocument> = runCatching {
@@ -63,6 +86,24 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
         if (!activitiesFile.exists()) return emptyList()
         val arr = JSONArray(activitiesFile.readText(Charsets.UTF_8))
         (0 until arr.length()).map { AttentionActivityDocument.fromJson(arr.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    private fun loadActivityMetricsSync(): List<ActivityMetricDocument> = runCatching {
+        if (!activityMetricsFile.exists()) return emptyList()
+        val arr = JSONArray(activityMetricsFile.readText(Charsets.UTF_8))
+        (0 until arr.length()).map { ActivityMetricDocument.fromJson(arr.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    private fun loadRecommendationMetricsSync(): List<RecommendationMetricDocument> = runCatching {
+        if (!recommendationMetricsFile.exists()) return emptyList()
+        val arr = JSONArray(recommendationMetricsFile.readText(Charsets.UTF_8))
+        (0 until arr.length()).map { RecommendationMetricDocument.fromJson(arr.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    private fun loadBatteryMetricsSync(): List<BatteryUsageSampleDocument> = runCatching {
+        if (!batteryMetricsFile.exists()) return emptyList()
+        val arr = JSONArray(batteryMetricsFile.readText(Charsets.UTF_8))
+        (0 until arr.length()).map { BatteryUsageSampleDocument.fromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
     private fun loadLogsSync(): List<AppLogEntity> = runCatching {
@@ -151,6 +192,48 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
         }
     }
 
+    override fun observeActivityMetrics(): Flow<List<ActivityMetricDocument>> = activityMetricsFlow
+
+    override suspend fun getActivityMetrics(): List<ActivityMetricDocument> = activityMetricsFlow.value
+
+    override suspend fun getActivityMetricByActivityId(activityId: String): ActivityMetricDocument? =
+        activityMetricsFlow.value.firstOrNull { it.activityId == activityId }
+
+    override suspend fun upsertActivityMetric(metric: ActivityMetricDocument) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = activityMetricsFlow.value.toMutableList()
+            val idx = updated.indexOfFirst { it.id == metric.id || it.activityId == metric.activityId }
+            if (idx >= 0) updated[idx] = metric else updated.add(metric)
+            activityMetricsFlow.value = updated
+            val arr = JSONArray().apply { updated.forEach { put(it.toJson()) } }
+            writeAtomic(activityMetricsFile, arr)
+        }
+    }
+
+    override fun observeRecommendationMetrics(): Flow<List<RecommendationMetricDocument>> = recommendationMetricsFlow
+
+    override suspend fun getRecommendationMetrics(): List<RecommendationMetricDocument> = recommendationMetricsFlow.value
+
+    override suspend fun insertRecommendationMetric(metric: RecommendationMetricDocument) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = (recommendationMetricsFlow.value + metric).takeLast(1000)
+            recommendationMetricsFlow.value = updated
+            val arr = JSONArray().apply { updated.forEach { put(it.toJson()) } }
+            writeAtomic(recommendationMetricsFile, arr)
+        }
+    }
+
+    override fun observeBatteryMetrics(): Flow<List<BatteryUsageSampleDocument>> = batteryMetricsFlow
+
+    override suspend fun insertBatterySample(sample: BatteryUsageSampleDocument) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = (batteryMetricsFlow.value + sample).takeLast(2000)
+            batteryMetricsFlow.value = updated
+            val arr = JSONArray().apply { updated.forEach { put(it.toJson()) } }
+            writeAtomic(batteryMetricsFile, arr)
+        }
+    }
+
     override suspend fun insertLog(log: AppLogEntity) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val updated = (listOf(log) + logsFlow.value).take(500)
@@ -185,6 +268,9 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
 class InMemoryAttentionStore : AttentionStore {
     private val personsFlow = MutableStateFlow<List<PersonDocument>>(emptyList())
     private val activitiesFlow = MutableStateFlow<List<AttentionActivityDocument>>(emptyList())
+    private val activityMetricsFlow = MutableStateFlow<List<ActivityMetricDocument>>(emptyList())
+    private val recommendationMetricsFlow = MutableStateFlow<List<RecommendationMetricDocument>>(emptyList())
+    private val batteryMetricsFlow = MutableStateFlow<List<BatteryUsageSampleDocument>>(emptyList())
     private val logsFlow = MutableStateFlow<List<AppLogEntity>>(emptyList())
 
     override fun observePersons(): Flow<List<PersonDocument>> = personsFlow
@@ -220,6 +306,28 @@ class InMemoryAttentionStore : AttentionStore {
     }
     override suspend fun deleteActivity(activityId: String) {
         activitiesFlow.value = activitiesFlow.value.filterNot { it.id == activityId }
+    }
+
+    override fun observeActivityMetrics(): Flow<List<ActivityMetricDocument>> = activityMetricsFlow
+    override suspend fun getActivityMetrics(): List<ActivityMetricDocument> = activityMetricsFlow.value
+    override suspend fun getActivityMetricByActivityId(activityId: String): ActivityMetricDocument? =
+        activityMetricsFlow.value.firstOrNull { it.activityId == activityId }
+    override suspend fun upsertActivityMetric(metric: ActivityMetricDocument) {
+        val updated = activityMetricsFlow.value.toMutableList()
+        val idx = updated.indexOfFirst { it.id == metric.id || it.activityId == metric.activityId }
+        if (idx >= 0) updated[idx] = metric else updated.add(metric)
+        activityMetricsFlow.value = updated
+    }
+
+    override fun observeRecommendationMetrics(): Flow<List<RecommendationMetricDocument>> = recommendationMetricsFlow
+    override suspend fun getRecommendationMetrics(): List<RecommendationMetricDocument> = recommendationMetricsFlow.value
+    override suspend fun insertRecommendationMetric(metric: RecommendationMetricDocument) {
+        recommendationMetricsFlow.value = recommendationMetricsFlow.value + metric
+    }
+
+    override fun observeBatteryMetrics(): Flow<List<BatteryUsageSampleDocument>> = batteryMetricsFlow
+    override suspend fun insertBatterySample(sample: BatteryUsageSampleDocument) {
+        batteryMetricsFlow.value = batteryMetricsFlow.value + sample
     }
 
     override suspend fun insertLog(log: AppLogEntity) {

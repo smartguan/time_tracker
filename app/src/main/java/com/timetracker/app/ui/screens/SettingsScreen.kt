@@ -70,6 +70,7 @@ fun SettingsScreen(
     persons: List<PersonDocument>,
     aiEngineMode: AiEngineMode,
     geminiApiKey: String,
+    appUsageSummary: com.timetracker.app.domain.AppUsageSummary = com.timetracker.app.domain.AppUsageSummary(),
     onSavePersonProfile: (personId: String?, name: String, relationship: String, profilePicPath: String?, aliasesCsv: String) -> Unit,
     onSelectAiMode: (AiEngineMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
@@ -132,6 +133,7 @@ fun SettingsScreen(
                 1 -> AppSettingsTab(
                     aiEngineMode = aiEngineMode,
                     geminiApiKey = geminiApiKey,
+                    usageSummary = appUsageSummary,
                     onSelectAiMode = onSelectAiMode,
                     onSaveApiKey = onSaveApiKey,
                     onSeedDemo = {
@@ -259,6 +261,7 @@ private fun PeopleSettingsTab(
 private fun AppSettingsTab(
     aiEngineMode: AiEngineMode,
     geminiApiKey: String,
+    usageSummary: com.timetracker.app.domain.AppUsageSummary,
     onSelectAiMode: (AiEngineMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onSeedDemo: () -> Unit
@@ -305,6 +308,64 @@ private fun AppSettingsTab(
                         } else {
                             "Uses Cloud gemini-3.5-flash-lite (free tier on AI Studio, best Cantonese + English accuracy)."
                         },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Daily Usage & Cost",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    val avgTokensLabel = if (usageSummary.llmActiveDays > 0) {
+                        String.format(java.util.Locale.US, "%,.0f", usageSummary.avgTokensPerDay)
+                    } else "—"
+                    val avgCostLabel = if (usageSummary.llmActiveDays > 0) {
+                        com.timetracker.app.domain.LlmPricing.formatUsd(usageSummary.avgCostUsdPerDay)
+                    } else "—"
+                    val avgBatteryLabel = if (usageSummary.batteryActiveDays > 0) {
+                        String.format(
+                            java.util.Locale.US,
+                            "%.2f%% (~%.0f mAh)",
+                            usageSummary.avgBatteryPctPerDay,
+                            usageSummary.avgBatteryMahPerDay
+                        )
+                    } else "Collecting…"
+
+                    MetricRow(
+                        label = "Avg LLM Tokens / Day",
+                        value = avgTokensLabel
+                    )
+                    MetricRow(
+                        label = "Avg Estimated LLM $ / Day",
+                        value = avgCostLabel
+                    )
+                    MetricRow(
+                        label = "Avg Battery Usage / Day",
+                        value = avgBatteryLabel
+                    )
+
+                    val latencyText = if (usageSummary.avgProcessingMs > 0L) {
+                        String.format(java.util.Locale.US, "%.2fs avg LLM latency", usageSummary.avgProcessingMs / 1000.0)
+                    } else {
+                        "No LLM calls recorded yet"
+                    }
+                    Text(
+                        text = "$latencyText · ${usageSummary.activityMetricsCount} activities · ${usageSummary.recommendationMetricsCount} recommendations",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -376,6 +437,27 @@ private fun AppSettingsTab(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

@@ -177,6 +177,19 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RecommendUiState())
 
+    val appUsageSummary: StateFlow<com.timetracker.app.domain.AppUsageSummary> = combine(
+        store.observeActivityMetrics(),
+        store.observeRecommendationMetrics(),
+        store.observeBatteryMetrics()
+    ) { activityMetrics, recommendationMetrics, batterySamples ->
+        com.timetracker.app.domain.AppUsageMetricsCalculator.summarize(
+            activityMetrics = activityMetrics,
+            recommendationMetrics = recommendationMetrics,
+            batterySamples = batterySamples,
+            zoneId = ZoneId.systemDefault()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.timetracker.app.domain.AppUsageSummary())
+
     init {
         viewModelScope.launch {
             runCatching { app.semanticEngine.pruneUnreferencedPersons() }
@@ -322,6 +335,22 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             debugTraceJson = traceJson
         )
         store.upsertActivity(activity)
+        interp.callMetrics?.let { m ->
+            store.upsertActivityMetric(
+                com.timetracker.app.data.local.ActivityMetricDocument(
+                    activityId = activity.id,
+                    startLlmTokenCount = m.totalTokens,
+                    startLlmInputTokens = m.inputTokens,
+                    startLlmOutputTokens = m.outputTokens,
+                    startEstimatedCostUsd = m.estimatedCostUsd,
+                    startProcessingStartTs = m.processingStartTs,
+                    startProcessingEndTs = m.processingEndTs,
+                    engineMode = _aiEngineMode.value.name,
+                    modelName = m.modelName,
+                    createdAtUtc = m.processingEndTs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            )
+        }
         logger.info("Record", "Started active attention activity", mapOf("id" to activity.id, "path" to displayPath))
         _recordState.update {
             it.copy(
@@ -386,6 +415,23 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 debugTraceJson = updatedTrace
             )
         )
+        interp.callMetrics?.let { m ->
+            val existing = store.getActivityMetricByActivityId(target.id)
+            val updatedMetric = (existing ?: com.timetracker.app.data.local.ActivityMetricDocument(
+                activityId = target.id,
+                engineMode = _aiEngineMode.value.name,
+                modelName = m.modelName,
+                createdAtUtc = m.processingEndTs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )).copy(
+                endLlmTokenCount = m.totalTokens,
+                endLlmInputTokens = m.inputTokens,
+                endLlmOutputTokens = m.outputTokens,
+                endEstimatedCostUsd = m.estimatedCostUsd,
+                endProcessingStartTs = m.processingStartTs,
+                endProcessingEndTs = m.processingEndTs
+            )
+            store.upsertActivityMetric(updatedMetric)
+        }
         val label = target.details.ifBlank { target.actionType }
         logger.info("Record", "Completed active activity via LLM", mapOf("activityId" to target.id, "activity" to label, "minutes" to mins))
         _recordState.update {
@@ -451,18 +497,33 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     put("durationMinutes", mins)
                 }.toString()
 
-                store.upsertActivity(
-                    AttentionActivityDocument(
-                        personIds = resolvedPersons.map { it.id },
-                        actionType = interp.actionType,
-                        details = interp.details,
-                        originalUtterance = rawTranscript,
-                        startTimestampUtc = interp.startEpochMs,
-                        endTimestampUtc = endMs,
-                        zoneId = zone.id,
-                        debugTraceJson = traceJson
-                    )
+                val rangeActivity = AttentionActivityDocument(
+                    personIds = resolvedPersons.map { it.id },
+                    actionType = interp.actionType,
+                    details = interp.details,
+                    originalUtterance = rawTranscript,
+                    startTimestampUtc = interp.startEpochMs,
+                    endTimestampUtc = endMs,
+                    zoneId = zone.id,
+                    debugTraceJson = traceJson
                 )
+                store.upsertActivity(rangeActivity)
+                interp.callMetrics?.let { m ->
+                    store.upsertActivityMetric(
+                        com.timetracker.app.data.local.ActivityMetricDocument(
+                            activityId = rangeActivity.id,
+                            startLlmTokenCount = m.totalTokens,
+                            startLlmInputTokens = m.inputTokens,
+                            startLlmOutputTokens = m.outputTokens,
+                            startEstimatedCostUsd = m.estimatedCostUsd,
+                            startProcessingStartTs = m.processingStartTs,
+                            startProcessingEndTs = m.processingEndTs,
+                            engineMode = _aiEngineMode.value.name,
+                            modelName = m.modelName,
+                            createdAtUtc = m.processingEndTs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        )
+                    )
+                }
                 logger.info("Record", "Saved completed range via LLM", mapOf("path" to displayPath))
                 _recordState.update {
                     it.copy(
@@ -589,7 +650,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 apiKey = key,
                 snapshot = snapshot,
                 analytics = analytics,
-                persons = allPersons.value
+                persons = allPersons.value,
+                onMetricRecorded = { metric -> store.insertRecommendationMetric(metric) }
             )
             result.fold(
                 onSuccess = { list -> _aiRecommendations.value = Triple(list, false, null) },

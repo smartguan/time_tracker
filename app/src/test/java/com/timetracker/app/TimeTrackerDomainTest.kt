@@ -331,4 +331,108 @@ class TimeTrackerDomainTest {
         assertTrue(recs.any { it.title == "Most Attention Spent on Solo Activities" })
         assertTrue(recs.none { it.actionableIdea.contains("outside \"Seth\"", ignoreCase = true) })
     }
+
+    @Test
+    fun activityAndRecommendationMetrics_persistAndComputeDailyAverages() = runTest {
+        val tempDir = Files.createTempDirectory("attention_metrics_test").toFile()
+        try {
+            val store1 = JsonFileAttentionStore(tempDir)
+            val day1Start = fixedNow.withHour(9).withMinute(0).toInstant().toEpochMilli()
+            val day1End = fixedNow.withHour(10).withMinute(0).toInstant().toEpochMilli()
+            val day2Start = fixedNow.plusDays(1).withHour(14).withMinute(0).toInstant().toEpochMilli()
+
+            store1.upsertActivityMetric(
+                com.timetracker.app.data.local.ActivityMetricDocument(
+                    activityId = "act-1",
+                    startLlmTokenCount = 600,
+                    startLlmInputTokens = 500,
+                    startLlmOutputTokens = 100,
+                    endLlmTokenCount = 400,
+                    endLlmInputTokens = 320,
+                    endLlmOutputTokens = 80,
+                    startEstimatedCostUsd = 0.00009,
+                    endEstimatedCostUsd = 0.000064,
+                    startProcessingStartTs = day1Start,
+                    startProcessingEndTs = day1Start + 1200L,
+                    endProcessingStartTs = day1End,
+                    endProcessingEndTs = day1End + 800L,
+                    engineMode = AiEngineMode.CLOUD_FLASH_LITE.name,
+                    modelName = "gemini-3.5-flash-lite",
+                    createdAtUtc = day1Start
+                )
+            )
+            store1.insertRecommendationMetric(
+                com.timetracker.app.data.local.RecommendationMetricDocument(
+                    createdAtUtc = day2Start,
+                    engineMode = AiEngineMode.CLOUD_FLASH_LITE.name,
+                    modelName = "gemini-3.5-flash-lite",
+                    llmInputTokens = 800,
+                    llmOutputTokens = 200,
+                    llmTokenCount = 1000,
+                    estimatedCostUsd = 0.00016,
+                    processingStartTs = day2Start,
+                    processingEndTs = day2Start + 1600L
+                )
+            )
+            store1.insertBatterySample(
+                com.timetracker.app.data.local.BatteryUsageSampleDocument(
+                    dateIso = "2026-11-28",
+                    startTimestampUtc = day1Start,
+                    endTimestampUtc = day1Start + 60_000L,
+                    deltaPercent = 0.4,
+                    deltaMah = 20.0
+                )
+            )
+            store1.insertBatterySample(
+                com.timetracker.app.data.local.BatteryUsageSampleDocument(
+                    dateIso = "2026-11-29",
+                    startTimestampUtc = day2Start,
+                    endTimestampUtc = day2Start + 60_000L,
+                    deltaPercent = 0.6,
+                    deltaMah = 30.0
+                )
+            )
+
+            // Reload from disk in a fresh store instance
+            val store2 = JsonFileAttentionStore(tempDir)
+            assertEquals(1, store2.getActivityMetrics().size)
+            assertEquals(400, store2.getActivityMetricByActivityId("act-1")?.endLlmTokenCount)
+            assertEquals(1, store2.getRecommendationMetrics().size)
+            assertTrue(tempDir.resolve("activity_metrics.json").exists())
+            assertTrue(tempDir.resolve("recommendation_metrics.json").exists())
+            assertTrue(tempDir.resolve("battery_metrics.json").exists())
+
+            val summary = com.timetracker.app.domain.AppUsageMetricsCalculator.summarize(
+                activityMetrics = store2.getActivityMetrics(),
+                recommendationMetrics = store2.getRecommendationMetrics(),
+                batterySamples = listOf(
+                    com.timetracker.app.data.local.BatteryUsageSampleDocument(
+                        dateIso = "2026-11-28",
+                        startTimestampUtc = day1Start,
+                        endTimestampUtc = day1Start + 60_000L,
+                        deltaPercent = 0.4,
+                        deltaMah = 20.0
+                    ),
+                    com.timetracker.app.data.local.BatteryUsageSampleDocument(
+                        dateIso = "2026-11-29",
+                        startTimestampUtc = day2Start,
+                        endTimestampUtc = day2Start + 60_000L,
+                        deltaPercent = 0.6,
+                        deltaMah = 30.0
+                    )
+                ),
+                zoneId = testZone
+            )
+            // Day 1: 600 + 400 = 1000 tokens; Day 2: 1000 tokens -> avg 1000/day across 2 days
+            assertEquals(2, summary.llmActiveDays)
+            assertEquals(2000L, summary.totalTokens)
+            assertEquals(1000.0, summary.avgTokensPerDay, 0.01)
+            assertEquals(0.000157, summary.avgCostUsdPerDay, 0.000001)
+            assertEquals(0.5, summary.avgBatteryPctPerDay, 0.01)
+            assertEquals(25.0, summary.avgBatteryMahPerDay, 0.01)
+            assertEquals(1200L, summary.avgProcessingMs) // (1200 + 800 + 1600) / 3 = 1200ms
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

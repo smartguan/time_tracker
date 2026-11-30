@@ -17,6 +17,8 @@ class TimeTrackerApp : Application() {
         private set
     lateinit var recommendationEngine: RecommendationEngine
         private set
+    lateinit var batteryUsageTracker: com.timetracker.app.domain.BatteryUsageTracker
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -24,6 +26,7 @@ class TimeTrackerApp : Application() {
         logger = AppLogger(store)
         semanticEngine = LlmSemanticEngine(store, com.timetracker.app.domain.HybridLlmTransport(logger), logger)
         recommendationEngine = RecommendationEngine(logger)
+        batteryUsageTracker = com.timetracker.app.domain.BatteryUsageTracker(this, store)
         logger.info("App", "Application started (NoSQL JSON store)", mapOf("version" to BuildConfig.VERSION_NAME))
     }
 }

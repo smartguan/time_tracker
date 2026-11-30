@@ -41,7 +41,8 @@ data class LlmInterpretation(
     val details: String,
     val reasoning: String,
     val rawLlmJson: String = "",
-    val transcript: String = ""
+    val transcript: String = "",
+    val callMetrics: LlmCallResult? = null
 ) {
     val displayPeopleLabel: String
         get() = formatPeopleLabel(people)
@@ -57,12 +58,34 @@ enum class AiEngineMode(val label: String) {
 
 interface LlmTransport {
     suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String
+
+    suspend fun generateJsonWithMetrics(mode: AiEngineMode, apiKey: String, prompt: String): LlmCallResult {
+        val startTs = System.currentTimeMillis()
+        val json = generateJson(mode, apiKey, prompt)
+        val endTs = System.currentTimeMillis()
+        val estIn = (prompt.length / 4).coerceAtLeast(1)
+        val estOut = (json.length / 4).coerceAtLeast(1)
+        return LlmCallResult(
+            jsonText = json,
+            inputTokens = estIn,
+            outputTokens = estOut,
+            totalTokens = estIn + estOut,
+            estimatedCostUsd = LlmPricing.estimateCostUsd(mode, estIn, estOut),
+            modelName = mode.name,
+            processingStartTs = startTs,
+            processingEndTs = endTs
+        )
+    }
 }
 
 class OnDeviceGeminiNanoTransport(
     private val logger: TelemetryLogger = NoOpLogger
 ) : LlmTransport {
-    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+        generateJsonWithMetrics(mode, apiKey, prompt).jsonText
+
+    override suspend fun generateJsonWithMetrics(mode: AiEngineMode, apiKey: String, prompt: String): LlmCallResult = withContext(Dispatchers.IO) {
+        val startTs = System.currentTimeMillis()
         val model = Generation.getClient()
         try {
             when (val status = model.checkStatus()) {
@@ -85,8 +108,20 @@ class OnDeviceGeminiNanoTransport(
             if (text.isBlank()) {
                 throw IllegalStateException("Gemini Nano returned an empty response.")
             }
-            logger.trace("GeminiNano", "On-device inference succeeded", mapOf("chars" to text.length))
-            extractJsonObject(text)
+            val endTs = System.currentTimeMillis()
+            val estIn = (prompt.length / 4).coerceAtLeast(1)
+            val estOut = (text.length / 4).coerceAtLeast(1)
+            logger.trace("GeminiNano", "On-device inference succeeded", mapOf("chars" to text.length, "ms" to (endTs - startTs)))
+            LlmCallResult(
+                jsonText = extractJsonObject(text),
+                inputTokens = estIn,
+                outputTokens = estOut,
+                totalTokens = estIn + estOut,
+                estimatedCostUsd = 0.0,
+                modelName = "gemini-nano",
+                processingStartTs = startTs,
+                processingEndTs = endTs
+            )
         } finally {
             runCatching { model.close() }
         }
@@ -96,11 +131,15 @@ class OnDeviceGeminiNanoTransport(
 class GeminiHttpTransport : LlmTransport {
     private val modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
 
-    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+        generateJsonWithMetrics(mode, apiKey, prompt).jsonText
+
+    override suspend fun generateJsonWithMetrics(mode: AiEngineMode, apiKey: String, prompt: String): LlmCallResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             throw IllegalStateException("Cloud mode selected, but no Gemini API key is set. Tap Settings → App → Get Free API Key.")
         }
 
+        val startTs = System.currentTimeMillis()
         val contentParts = JSONArray().put(JSONObject().put("text", prompt))
         var lastError: Exception? = null
         for (attempt in 0 until 2) {
@@ -131,6 +170,7 @@ class GeminiHttpTransport : LlmTransport {
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                     val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     if (code in 200..299) {
+                        val endTs = System.currentTimeMillis()
                         val root = JSONObject(body)
                         val parts = root.getJSONArray("candidates")
                             .getJSONObject(0)
@@ -147,7 +187,25 @@ class GeminiHttpTransport : LlmTransport {
                         if (answerText.isBlank() && parts.length() > 0) {
                             answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
                         }
-                        return@withContext extractJsonObject(answerText)
+                        val usage = root.optJSONObject("usageMetadata")
+                        val promptTokens = usage?.optInt("promptTokenCount", 0)?.takeIf { it > 0 }
+                            ?: (prompt.length / 4).coerceAtLeast(1)
+                        val candidateTokens = usage?.optInt("candidatesTokenCount", 0) ?: 0
+                        val thoughtTokens = usage?.optInt("thoughtsTokenCount", 0) ?: 0
+                        val outputTokens = (candidateTokens + thoughtTokens).takeIf { it > 0 }
+                            ?: (answerText.length / 4).coerceAtLeast(1)
+                        val totalTokens = usage?.optInt("totalTokenCount", 0)?.takeIf { it > 0 }
+                            ?: (promptTokens + outputTokens)
+                        return@withContext LlmCallResult(
+                            jsonText = extractJsonObject(answerText),
+                            inputTokens = promptTokens,
+                            outputTokens = outputTokens,
+                            totalTokens = totalTokens,
+                            estimatedCostUsd = LlmPricing.estimateCostUsdForModel(modelId, promptTokens, outputTokens),
+                            modelName = modelId,
+                            processingStartTs = startTs,
+                            processingEndTs = endTs
+                        )
                     }
 
                     lastError = IllegalStateException("Gemini ($modelId) HTTP $code: ${body.take(350)}")
@@ -167,10 +225,13 @@ class HybridLlmTransport(
     private val nanoTransport: LlmTransport = OnDeviceGeminiNanoTransport(logger),
     private val cloudTransport: LlmTransport = GeminiHttpTransport()
 ) : LlmTransport {
-    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String {
+    override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+        generateJsonWithMetrics(mode, apiKey, prompt).jsonText
+
+    override suspend fun generateJsonWithMetrics(mode: AiEngineMode, apiKey: String, prompt: String): LlmCallResult {
         return when (mode) {
-            AiEngineMode.ON_DEVICE_NANO -> nanoTransport.generateJson(mode, apiKey, prompt)
-            AiEngineMode.CLOUD_FLASH_LITE -> cloudTransport.generateJson(mode, apiKey, prompt)
+            AiEngineMode.ON_DEVICE_NANO -> nanoTransport.generateJsonWithMetrics(mode, apiKey, prompt)
+            AiEngineMode.CLOUD_FLASH_LITE -> cloudTransport.generateJsonWithMetrics(mode, apiKey, prompt)
         }
     }
 }
@@ -330,8 +391,9 @@ class LlmSemanticEngine(
         val prompt = buildClassificationPrompt(cleaned, activeActivities, existingPersons, localizedNow, zoneId, locale)
 
         return runCatching {
-            val rawJson = transport.generateJson(mode, apiKey, prompt)
-            parseInterpretationJson(rawJson, fallbackTranscript = cleaned, localizedNow = localizedNow)
+            val callResult = transport.generateJsonWithMetrics(mode, apiKey, prompt)
+            parseInterpretationJson(callResult.jsonText, fallbackTranscript = cleaned, localizedNow = localizedNow)
+                .copy(callMetrics = callResult)
         }.onFailure { ex ->
             logger.error("LlmEngine", "LLM semantic interpretation failed", ex, mapOf("raw" to cleaned))
         }

@@ -142,3 +142,146 @@ data class AppLogEntity(
         )
     }
 }
+
+/**
+ * Per-activity LLM & processing metrics document in `activity_metrics.json`.
+ * Captures token count, estimated USD cost, and processing timestamps for both
+ * start and end utterances.
+ */
+data class ActivityMetricDocument(
+    val id: String = UUID.randomUUID().toString(),
+    val activityId: String,
+    val startLlmTokenCount: Int = 0,
+    val startLlmInputTokens: Int = 0,
+    val startLlmOutputTokens: Int = 0,
+    val endLlmTokenCount: Int = 0,
+    val endLlmInputTokens: Int = 0,
+    val endLlmOutputTokens: Int = 0,
+    val startEstimatedCostUsd: Double = 0.0,
+    val endEstimatedCostUsd: Double = 0.0,
+    val startProcessingStartTs: Long = 0L,
+    val startProcessingEndTs: Long = 0L,
+    val endProcessingStartTs: Long? = null,
+    val endProcessingEndTs: Long? = null,
+    val engineMode: String = "",
+    val modelName: String = "",
+    val createdAtUtc: Long = System.currentTimeMillis()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("activityId", activityId)
+        put("startLlmTokenCount", startLlmTokenCount)
+        put("startLlmInputTokens", startLlmInputTokens)
+        put("startLlmOutputTokens", startLlmOutputTokens)
+        put("endLlmTokenCount", endLlmTokenCount)
+        put("endLlmInputTokens", endLlmInputTokens)
+        put("endLlmOutputTokens", endLlmOutputTokens)
+        put("startEstimatedCostUsd", startEstimatedCostUsd)
+        put("endEstimatedCostUsd", endEstimatedCostUsd)
+        put("startProcessingStartTs", startProcessingStartTs)
+        put("startProcessingEndTs", startProcessingEndTs)
+        put("endProcessingStartTs", endProcessingStartTs ?: JSONObject.NULL)
+        put("endProcessingEndTs", endProcessingEndTs ?: JSONObject.NULL)
+        put("engineMode", engineMode)
+        put("modelName", modelName)
+        put("createdAtUtc", createdAtUtc)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): ActivityMetricDocument = ActivityMetricDocument(
+            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+            activityId = obj.optString("activityId", ""),
+            startLlmTokenCount = obj.optInt("startLlmTokenCount", 0),
+            startLlmInputTokens = obj.optInt("startLlmInputTokens", 0),
+            startLlmOutputTokens = obj.optInt("startLlmOutputTokens", 0),
+            endLlmTokenCount = obj.optInt("endLlmTokenCount", 0),
+            endLlmInputTokens = obj.optInt("endLlmInputTokens", 0),
+            endLlmOutputTokens = obj.optInt("endLlmOutputTokens", 0),
+            startEstimatedCostUsd = obj.optDouble("startEstimatedCostUsd", 0.0),
+            endEstimatedCostUsd = obj.optDouble("endEstimatedCostUsd", 0.0),
+            startProcessingStartTs = obj.optLong("startProcessingStartTs", 0L),
+            startProcessingEndTs = obj.optLong("startProcessingEndTs", 0L),
+            endProcessingStartTs = if (obj.isNull("endProcessingStartTs")) null else obj.optLong("endProcessingStartTs"),
+            endProcessingEndTs = if (obj.isNull("endProcessingEndTs")) null else obj.optLong("endProcessingEndTs"),
+            engineMode = obj.optString("engineMode", ""),
+            modelName = obj.optString("modelName", ""),
+            createdAtUtc = obj.optLong("createdAtUtc", System.currentTimeMillis())
+        )
+    }
+}
+
+/**
+ * Recommendation synthesis time & cost metrics document in `recommendation_metrics.json`.
+ */
+data class RecommendationMetricDocument(
+    val id: String = UUID.randomUUID().toString(),
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val engineMode: String = "",
+    val modelName: String = "",
+    val llmInputTokens: Int = 0,
+    val llmOutputTokens: Int = 0,
+    val llmTokenCount: Int = 0,
+    val estimatedCostUsd: Double = 0.0,
+    val processingStartTs: Long = 0L,
+    val processingEndTs: Long = 0L
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("createdAtUtc", createdAtUtc)
+        put("engineMode", engineMode)
+        put("modelName", modelName)
+        put("llmInputTokens", llmInputTokens)
+        put("llmOutputTokens", llmOutputTokens)
+        put("llmTokenCount", llmTokenCount)
+        put("estimatedCostUsd", estimatedCostUsd)
+        put("processingStartTs", processingStartTs)
+        put("processingEndTs", processingEndTs)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): RecommendationMetricDocument = RecommendationMetricDocument(
+            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+            createdAtUtc = obj.optLong("createdAtUtc", System.currentTimeMillis()),
+            engineMode = obj.optString("engineMode", ""),
+            modelName = obj.optString("modelName", ""),
+            llmInputTokens = obj.optInt("llmInputTokens", 0),
+            llmOutputTokens = obj.optInt("llmOutputTokens", 0),
+            llmTokenCount = obj.optInt("llmTokenCount", 0),
+            estimatedCostUsd = obj.optDouble("estimatedCostUsd", 0.0),
+            processingStartTs = obj.optLong("processingStartTs", 0L),
+            processingEndTs = obj.optLong("processingEndTs", 0L)
+        )
+    }
+}
+
+/**
+ * Foreground battery consumption sample in `battery_metrics.json`.
+ */
+data class BatteryUsageSampleDocument(
+    val id: String = UUID.randomUUID().toString(),
+    val dateIso: String,
+    val startTimestampUtc: Long,
+    val endTimestampUtc: Long,
+    val deltaPercent: Double,
+    val deltaMah: Double
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("dateIso", dateIso)
+        put("startTimestampUtc", startTimestampUtc)
+        put("endTimestampUtc", endTimestampUtc)
+        put("deltaPercent", deltaPercent)
+        put("deltaMah", deltaMah)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BatteryUsageSampleDocument = BatteryUsageSampleDocument(
+            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+            dateIso = obj.optString("dateIso", ""),
+            startTimestampUtc = obj.optLong("startTimestampUtc", 0L),
+            endTimestampUtc = obj.optLong("endTimestampUtc", 0L),
+            deltaPercent = obj.optDouble("deltaPercent", 0.0),
+            deltaMah = obj.optDouble("deltaMah", 0.0)
+        )
+    }
+}
