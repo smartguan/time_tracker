@@ -22,7 +22,10 @@ data class FactualSnapshot(
     val topCategoryName: String,
     val topCategoryPercent: Int,
     val activeDaysCount: Int,
-    val healthMinutes: Long
+    val healthMinutes: Long,
+    val topCategoryMinutes: Long = 0L,
+    val topCategoryIsSelf: Boolean = false,
+    val userSelfName: String = "Self"
 )
 
 data class RecommendationItem(
@@ -57,14 +60,27 @@ class RecommendationEngine(
             Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).toLocalDate()
         }.distinct().size
 
-        val trackedSlices = analytics.categorySlices.filter { it.rootNodeId != TimeWindowAnalytics.UNTRACKED_NODE_ID }
-        val topSlice = trackedSlices.firstOrNull()
-        val topTrackedPct = if (analytics.totalMinutes > 0 && topSlice != null) {
-            ((topSlice.totalMinutes.toFloat() / analytics.totalMinutes.toFloat()) * 100f).toInt()
+        val selfPerson = persons.firstOrNull { it.relationshipToUser.equals("Self", ignoreCase = true) }
+        val userSelfName = selfPerson?.name?.ifBlank { "Self" } ?: "Self"
+
+        val topBranch = analytics.treeBranches.firstOrNull()
+        val topTrackedPct = if (analytics.totalAttentionMinutes > 0 && topBranch != null) {
+            ((topBranch.totalMinutes.toFloat() / analytics.totalAttentionMinutes.toFloat()) * 100f)
+                .toInt()
+                .coerceIn(0, 100)
         } else 0
-        val healthMinutes = trackedSlices
-            .filter { it.name.contains("Health", ignoreCase = true) || it.name.contains("Fitness", ignoreCase = true) }
-            .sumOf { it.totalMinutes }
+        val topIsSelf = topBranch != null && (
+            topBranch.name.equals(userSelfName, ignoreCase = true) ||
+                topBranch.name.equals("Self", ignoreCase = true)
+            )
+        val healthMinutes = activities
+            .filter {
+                it.actionType.contains("Exercise", ignoreCase = true) ||
+                    it.actionType.contains("Workout", ignoreCase = true) ||
+                    it.actionType.contains("Walk", ignoreCase = true) ||
+                    it.actionType.contains("Run", ignoreCase = true)
+            }
+            .sumOf { it.durationMinutes }
 
         return FactualSnapshot(
             totalMinutes = analytics.totalMinutes,
@@ -72,10 +88,13 @@ class RecommendationEngine(
             fragmentedSessionsCount = fragmented,
             longUnbrokenSessionsCount = longUnbroken,
             lateNightSessionsCount = lateNight,
-            topCategoryName = topSlice?.name ?: "None",
+            topCategoryName = topBranch?.name ?: "None",
             topCategoryPercent = topTrackedPct,
             activeDaysCount = activeDays,
-            healthMinutes = healthMinutes
+            healthMinutes = healthMinutes,
+            topCategoryMinutes = topBranch?.totalMinutes ?: 0L,
+            topCategoryIsSelf = topIsSelf,
+            userSelfName = userSelfName
         )
     }
 
@@ -128,15 +147,25 @@ class RecommendationEngine(
             )
         }
 
-        // 4. Category concentration / burnout balance
+        // 4. Attention concentration / balance (Self-aware!)
         if (snapshot.topCategoryPercent >= 70 && snapshot.totalMinutes >= 120) {
-            items += RecommendationItem(
-                title = "Heavy Concentration in \"${snapshot.topCategoryName}\"",
-                severity = "MEDIUM",
-                factualEvidence = "\"${snapshot.topCategoryName}\" accounts for ${snapshot.topCategoryPercent}% (${TimeWindowAnalytics.formatDuration(snapshot.totalMinutes * snapshot.topCategoryPercent / 100)}) of your tracked time.",
-                actionableIdea = "Schedule at least one protected 20-minute recharge or movement window outside \"${snapshot.topCategoryName}\" each day.",
-                researchCitation = "Sonnentag & Fritz (2015, Journal of Organizational Behavior) show psychological detachment outside dominant demands significantly reduces emotional exhaustion."
-            )
+            if (snapshot.topCategoryIsSelf) {
+                items += RecommendationItem(
+                    title = "Most Attention Spent on Solo Activities",
+                    severity = "INFO",
+                    factualEvidence = "Personal/solo activities (${snapshot.userSelfName}) account for ${snapshot.topCategoryPercent}% (${TimeWindowAnalytics.formatDuration(snapshot.topCategoryMinutes)}) of your Attention Given.",
+                    actionableIdea = "If you're aiming for more relational presence, consider blocking a dedicated 20–30 minute distraction-free window with family or loved ones.",
+                    researchCitation = "Harvard Study of Adult Development (Waldinger & Schulz, 2023) finds consistent, intentional time with close relationships is the strongest predictor of long-term well-being."
+                )
+            } else {
+                items += RecommendationItem(
+                    title = "Heavy Attention Concentration on \"${snapshot.topCategoryName}\"",
+                    severity = "MEDIUM",
+                    factualEvidence = "\"${snapshot.topCategoryName}\" accounts for ${snapshot.topCategoryPercent}% (${TimeWindowAnalytics.formatDuration(snapshot.topCategoryMinutes)}) of your Attention Given.",
+                    actionableIdea = "Schedule at least one protected 20-minute personal recharge window for yourself (${snapshot.userSelfName}) each day.",
+                    researchCitation = "Sonnentag & Fritz (2015, Journal of Organizational Behavior) show psychological detachment outside dominant demands significantly reduces emotional exhaustion."
+                )
+            }
         }
 
         // 5. Physical movement baseline (WHO)
@@ -144,18 +173,18 @@ class RecommendationEngine(
             items += RecommendationItem(
                 title = "Low Logged Physical Movement",
                 severity = "INFO",
-                factualEvidence = "Across ${snapshot.activeDaysCount} tracked day(s), only ${TimeWindowAnalytics.formatDuration(snapshot.healthMinutes)} was logged under Health & Fitness.",
-                actionableIdea = "Add a 20-minute brisk walk or light mobility session to boost energy across your other categories.",
+                factualEvidence = "Across ${snapshot.activeDaysCount} tracked day(s), only ${TimeWindowAnalytics.formatDuration(snapshot.healthMinutes)} was logged under exercise or walking.",
+                actionableIdea = "Add a 20-minute brisk walk or light mobility session to boost energy across your day.",
                 researchCitation = "World Health Organization (WHO 2020 Guidelines) recommends 150+ minutes of moderate physical activity per week for cardiovascular and cognitive health."
             )
         }
 
         if (items.isEmpty()) {
             items += RecommendationItem(
-                title = "Balanced Time Distribution",
+                title = "Balanced Attention Distribution",
                 severity = "INFO",
-                factualEvidence = "Logged ${TimeWindowAnalytics.formatDuration(snapshot.totalMinutes)} across ${snapshot.sessionCount} sessions with low fragmentation (${snapshot.fragmentedSessionsCount} short blocks) and no late-night overload.",
-                actionableIdea = "Keep maintaining structured session lengths and review your weekly tree breakdown every Sunday.",
+                factualEvidence = "Logged ${TimeWindowAnalytics.formatDuration(snapshot.totalMinutes)} of clock time across ${snapshot.sessionCount} sessions with low fragmentation (${snapshot.fragmentedSessionsCount} short blocks) and no late-night overload.",
+                actionableIdea = "Keep maintaining structured session lengths and review your weekly attention breakdown every Sunday.",
                 researchCitation = "Gollwitzer (1999, American Psychologist) demonstrates that periodic review of implementation intentions improves long-term time adherence."
             )
         }
@@ -165,38 +194,75 @@ class RecommendationEngine(
     }
 
     /**
-     * Optional Gemini API research synthesis strictly constrained to the user's factual snapshot.
+     * Optional Gemini API research synthesis strictly constrained to the user's factual snapshot
+     * and People profiles (including who is Self and each person's relationship to the user).
      */
     suspend fun fetchGeminiResearchRecommendations(
         apiKey: String,
         snapshot: FactualSnapshot,
-        analytics: WindowAnalytics
+        analytics: WindowAnalytics,
+        persons: List<PersonDocument> = emptyList()
     ): Result<List<RecommendationItem>> = withContext(Dispatchers.IO) {
         runCatching {
+            val personByName = persons.associateBy { it.name.lowercase() }
+            val includedLowerNames = mutableSetOf<String>()
             val factsJson = JSONObject().apply {
-                put("totalMinutes", snapshot.totalMinutes)
+                put("userSelfName", snapshot.userSelfName)
+                put("clockTimeMinutes", analytics.totalMinutes)
+                put("attentionGivenMinutes", analytics.totalAttentionMinutes)
+                put("attentionMultiplier", String.format(java.util.Locale.US, "%.2f", analytics.attentionMultiplier).toDouble())
                 put("sessionCount", snapshot.sessionCount)
                 put("fragmentedSessionsUnder15m", snapshot.fragmentedSessionsCount)
                 put("longSessionsOver90m", snapshot.longUnbrokenSessionsCount)
                 put("lateNightSessions", snapshot.lateNightSessionsCount)
                 put("activeDays", snapshot.activeDaysCount)
-                put("categories", JSONArray().apply {
-                    analytics.categorySlices.forEach { slice ->
+                put("peopleContext", JSONArray().apply {
+                    analytics.treeBranches.forEach { branch ->
+                        val lower = branch.name.lowercase()
+                        includedLowerNames += lower
+                        val profile = personByName[lower]
+                        val isSelf = profile?.relationshipToUser.equals("Self", ignoreCase = true) ||
+                            branch.name.equals(snapshot.userSelfName, ignoreCase = true)
                         put(JSONObject().apply {
-                            put("name", slice.name)
-                            put("minutes", slice.totalMinutes)
-                            put("percent", (slice.percentage * 100).toInt())
+                            put("name", branch.name)
+                            put("relationshipToUser", profile?.relationshipToUser?.ifBlank { if (isSelf) "Self" else "Unknown" } ?: if (isSelf) "Self" else "Unknown")
+                            put("isUserSelf", isSelf)
+                            put("attentionGivenMinutes", branch.totalMinutes)
+                            put("actions", JSONArray().apply {
+                                branch.actions.forEach { act ->
+                                    put(JSONObject().apply {
+                                        put("action", act.actionName)
+                                        put("minutes", act.totalMinutes)
+                                    })
+                                }
+                            })
                         })
+                    }
+                    // Also include any other configured People profiles with 0m in this window
+                    persons.forEach { profile ->
+                        val lower = profile.name.lowercase()
+                        if (lower !in includedLowerNames) {
+                            val isSelf = profile.relationshipToUser.equals("Self", ignoreCase = true)
+                            put(JSONObject().apply {
+                                put("name", profile.name)
+                                put("relationshipToUser", profile.relationshipToUser.ifBlank { if (isSelf) "Self" else "Unknown" })
+                                put("isUserSelf", isSelf)
+                                put("attentionGivenMinutes", 0L)
+                                put("actions", JSONArray())
+                            })
+                        }
                     }
                 })
             }
 
             val prompt = """
-                You are a strictly evidence-based time optimization coach.
+                You are a strictly evidence-based attention & time optimization coach.
                 RULES:
                 1. Base EVERY insight strictly on the factual JSON below. Do NOT invent activities or numbers.
-                2. Pair each recommendation with a real, legitimate peer-reviewed study or recognized medical/scientific guideline.
-                3. Return ONLY a JSON array of 2-3 objects with exact keys:
+                2. IMPORTANT IDENTITY CONTEXT: The person in `peopleContext` with `"isUserSelf": true` (name: "${snapshot.userSelfName}") IS the user themselves (representing their solo/personal activities like work, sleep, rest, self-care). NEVER treat "${snapshot.userSelfName}" as a separate third person, and use each other person's `relationshipToUser` accurately (e.g., Son, Spouse).
+                3. Understand the two metrics: `clockTimeMinutes` is absolute wall-clock time; `attentionGivenMinutes` is scaled attention delivered across all participating people (`attentionMultiplier` shows leverage when serving multiple people simultaneously).
+                4. Pair each recommendation with a real, legitimate peer-reviewed study or recognized medical/scientific guideline.
+                5. Return ONLY a JSON array of 2-3 objects with exact keys:
                    "title", "severity" ("HIGH"|"MEDIUM"|"INFO"), "factualEvidence", "actionableIdea", "researchCitation".
 
                 USER FACTUAL DATA:

@@ -585,7 +585,12 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
         viewModelScope.launch {
             _aiRecommendations.value = Triple(_aiRecommendations.value.first, true, null)
-            val result = app.recommendationEngine.fetchGeminiResearchRecommendations(key, snapshot, analytics)
+            val result = app.recommendationEngine.fetchGeminiResearchRecommendations(
+                apiKey = key,
+                snapshot = snapshot,
+                analytics = analytics,
+                persons = allPersons.value
+            )
             result.fold(
                 onSuccess = { list -> _aiRecommendations.value = Triple(list, false, null) },
                 onFailure = { ex -> _aiRecommendations.value = Triple(emptyList(), false, ex.message ?: "Request failed") }

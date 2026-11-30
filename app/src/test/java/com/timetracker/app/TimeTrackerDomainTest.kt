@@ -290,4 +290,45 @@ class TimeTrackerDomainTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun recommendations_recognizesUserSelfAndCapsPercentageAt100() {
+        val seth = PersonDocument(id = "p-seth", name = "Seth", relationshipToUser = "Self", colorHex = 0xFF3B82F6L)
+        val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son", colorHex = 0xFF10B981L)
+        val activities = listOf(
+            // 3h solo work for Seth
+            AttentionActivityDocument(
+                id = "a-work",
+                personIds = listOf(seth.id),
+                actionType = "Work",
+                details = "Deep focus",
+                originalUtterance = "Working",
+                startTimestampUtc = fixedNow.withHour(9).withMinute(0).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.withHour(12).withMinute(0).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            ),
+            // Overlapping 30m snack for Seth & Bobby (previously caused >100% against wall-clock time)
+            AttentionActivityDocument(
+                id = "a-snack",
+                personIds = listOf(seth.id, bobby.id),
+                actionType = "Eating",
+                details = "Snack",
+                originalUtterance = "Snack with Bobby",
+                startTimestampUtc = fixedNow.withHour(11).withMinute(30).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.withHour(12).withMinute(0).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            )
+        )
+
+        val engine = RecommendationEngine()
+        val snap = engine.buildFactualSnapshot(activities, listOf(seth, bobby), testZone)
+        assertEquals("Seth", snap.userSelfName)
+        assertEquals("Seth", snap.topCategoryName)
+        assertTrue(snap.topCategoryIsSelf)
+        assertTrue(snap.topCategoryPercent in 70..100)
+
+        val recs = engine.generateOnDeviceRecommendations(snap)
+        assertTrue(recs.any { it.title == "Most Attention Spent on Solo Activities" })
+        assertTrue(recs.none { it.actionableIdea.contains("outside \"Seth\"", ignoreCase = true) })
+    }
 }
