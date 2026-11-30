@@ -268,7 +268,7 @@ fun ObserveScreen(
                     modifier = Modifier.weight(0.75f)
                 )
                 KpiCard(
-                    label = "Top Branch",
+                    label = "Top Person",
                     value = analytics.topCategoryName,
                     modifier = Modifier.weight(1f)
                 )
