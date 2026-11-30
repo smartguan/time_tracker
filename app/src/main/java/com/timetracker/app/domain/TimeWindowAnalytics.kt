@@ -71,7 +71,8 @@ data class TreeBranchSummary(
 )
 
 data class WindowAnalytics(
-    val totalMinutes: Long,
+    val totalMinutes: Long,          // Merged wall-clock tracked minutes (no overlap double-counting)
+    val totalAttentionMinutes: Long, // Total scaled attention minutes delivered across all people
     val windowTotalMinutes: Long,
     val untrackedMinutes: Long,
     val sessionCount: Int,
@@ -81,7 +82,10 @@ data class WindowAnalytics(
     val barBuckets: List<BarBucket>,
     val timelineBlocks: List<TimelineBlock>,
     val treeBranches: List<TreeBranchSummary>
-)
+) {
+    val attentionMultiplier: Float
+        get() = if (totalMinutes > 0L) totalAttentionMinutes.toFloat() / totalMinutes.toFloat() else 1f
+}
 
 object TimeWindowAnalytics {
 
@@ -120,9 +124,40 @@ object TimeWindowAnalytics {
     }
 
     /**
+     * Merges overlapping [startTimestampUtc, endTimestampUtc] intervals so wall-clock tracked time
+     * never double-counts concurrent multitasking sessions.
+     */
+    internal fun computeMergedWallClockMinutes(activities: List<AttentionActivityDocument>): Long {
+        if (activities.isEmpty()) return 0L
+        val intervals = activities
+            .map { act ->
+                val end = (act.endTimestampUtc ?: System.currentTimeMillis()).coerceAtLeast(act.startTimestampUtc)
+                act.startTimestampUtc to end
+            }
+            .sortedBy { it.first }
+
+        var totalMs = 0L
+        var curStart = intervals[0].first
+        var curEnd = intervals[0].second
+        for (i in 1 until intervals.size) {
+            val (s, e) = intervals[i]
+            if (s <= curEnd) {
+                if (e > curEnd) curEnd = e
+            } else {
+                totalMs += (curEnd - curStart)
+                curStart = s
+                curEnd = e
+            }
+        }
+        totalMs += (curEnd - curStart)
+        return (totalMs / 60_000L).coerceAtLeast(0L)
+    }
+
+    /**
      * Pure UX projection: groups flat AttentionActivityDocuments into the 3-level
      * Attention Tree (Person -> Action -> Details). Every participating person receives
-     * the full duration of the activity (attention was given to all participants).
+     * the full duration of the activity (scaled attention delivered), while wall-clock
+     * tracked time is computed from merged non-overlapping intervals.
      */
     fun analyze(
         activities: List<AttentionActivityDocument>,
@@ -133,11 +168,12 @@ object TimeWindowAnalytics {
     ): WindowAnalytics {
         val personById = persons.associateBy { it.id }
 
-        val totalMinutes = activities.sumOf { it.durationMinutes }
+        val totalMinutes = computeMergedWallClockMinutes(activities)
         val effectiveWindowMins = windowTotalMinutes.coerceAtLeast(totalMinutes).coerceAtLeast(1L)
         val untrackedMins = (effectiveWindowMins - totalMinutes).coerceAtLeast(0L)
         val sessionCount = activities.size
-        val avgSession = if (sessionCount > 0) totalMinutes / sessionCount else 0L
+        val rawSumMinutes = activities.sumOf { it.durationMinutes }
+        val avgSession = if (sessionCount > 0) rawSumMinutes / sessionCount else 0L
 
         data class AttributedItem(
             val personId: String,
@@ -201,13 +237,21 @@ object TimeWindowAnalytics {
             )
         }.sortedByDescending { it.totalMinutes }
 
-        val trackedSlices = treeBranches.map {
+        val totalAttentionMinutes = treeBranches.sumOf { it.totalMinutes }
+        val trackedWindowShare = totalMinutes.toFloat() / effectiveWindowMins.toFloat()
+
+        val trackedSlices = treeBranches.map { branch ->
+            val shareOfTracked = if (totalAttentionMinutes > 0L) {
+                branch.totalMinutes.toFloat() / totalAttentionMinutes.toFloat()
+            } else {
+                0f
+            }
             CategorySlice(
-                rootNodeId = it.rootNodeId,
-                name = it.name,
-                colorHex = it.colorHex,
-                totalMinutes = it.totalMinutes,
-                percentage = it.percentage
+                rootNodeId = branch.rootNodeId,
+                name = branch.name,
+                colorHex = branch.colorHex,
+                totalMinutes = branch.totalMinutes,
+                percentage = shareOfTracked * trackedWindowShare
             )
         }
 
@@ -246,6 +290,7 @@ object TimeWindowAnalytics {
 
         return WindowAnalytics(
             totalMinutes = totalMinutes,
+            totalAttentionMinutes = totalAttentionMinutes,
             windowTotalMinutes = effectiveWindowMins,
             untrackedMinutes = untrackedMins,
             sessionCount = sessionCount,

@@ -256,6 +256,11 @@ fun ObserveScreen(
         // High-Level Summary KPI Cards
         item {
             val trackedPct = ((analytics.totalMinutes.toFloat() / analytics.windowTotalMinutes.toFloat()) * 100f)
+            val multiplierLabel = if (analytics.attentionMultiplier >= 1.05f) {
+                " (${String.format(Locale.ROOT, "%.1fx", analytics.attentionMultiplier)})"
+            } else {
+                ""
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -263,17 +268,17 @@ fun ObserveScreen(
                 KpiCard(
                     label = "Tracked (${String.format(Locale.ROOT, "%.1f%%", trackedPct)})",
                     value = "${TimeWindowAnalytics.formatDuration(analytics.totalMinutes)} / ${TimeWindowAnalytics.formatDuration(analytics.windowTotalMinutes)}",
-                    modifier = Modifier.weight(1.2f)
+                    modifier = Modifier.weight(1.25f)
                 )
                 KpiCard(
-                    label = "Sessions",
-                    value = analytics.sessionCount.toString(),
-                    modifier = Modifier.weight(0.75f)
+                    label = "Attention$multiplierLabel",
+                    value = TimeWindowAnalytics.formatDuration(analytics.totalAttentionMinutes),
+                    modifier = Modifier.weight(0.95f)
                 )
                 KpiCard(
                     label = "Top Person",
                     value = analytics.topCategoryName,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.9f)
                 )
             }
         }

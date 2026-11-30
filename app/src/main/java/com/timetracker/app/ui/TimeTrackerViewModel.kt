@@ -53,6 +53,7 @@ data class ObserveUiState(
     val customEnd: LocalDate = LocalDate.now(),
     val analytics: WindowAnalytics = WindowAnalytics(
         totalMinutes = 0,
+        totalAttentionMinutes = 0,
         windowTotalMinutes = 1440,
         untrackedMinutes = 1440,
         sessionCount = 0,

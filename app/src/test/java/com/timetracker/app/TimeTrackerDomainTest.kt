@@ -137,6 +137,44 @@ class TimeTrackerDomainTest {
         assertEquals(20L, morningBucket.segments.first { it.personName == "Bobby" }.minutes)
         assertEquals(140L, morningBucket.segments.first { it.personName == "Seth" }.minutes)
         assertEquals(0xFFEC4899L, morningBucket.segments.first { it.personName == "Bobby" }.colorHex)
+        assertEquals(190L, analytics.totalAttentionMinutes) // 140m Seth + 50m Bobby
+        assertEquals(1.0f, analytics.categorySlices.sumOf { it.percentage.toDouble() }.toFloat(), 0.001f)
+    }
+
+    @Test
+    fun overlappingAndMultiPersonSessions_doNotInflateWallClockTrackedTime() {
+        val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son", colorHex = 0xFF10B981L)
+        val wife = PersonDocument(id = "p-wife", name = "Wife", relationshipToUser = "Spouse", colorHex = 0xFFEC4899L)
+        // 1h buying groceries for both Bobby and Wife (10:00-11:00) + overlapping 30m phone call (10:30-11:00)
+        val activities = listOf(
+            AttentionActivityDocument(
+                id = "a-groceries",
+                personIds = listOf(bobby.id, wife.id),
+                actionType = "Shopping",
+                details = "Groceries",
+                originalUtterance = "Buying groceries for Bobby and Wife",
+                startTimestampUtc = fixedNow.withHour(10).withMinute(0).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.withHour(11).withMinute(0).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            ),
+            AttentionActivityDocument(
+                id = "a-overlap",
+                personIds = listOf(wife.id),
+                actionType = "Calling",
+                details = "Phone call",
+                originalUtterance = "Calling wife",
+                startTimestampUtc = fixedNow.withHour(10).withMinute(30).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.withHour(11).withMinute(0).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            )
+        )
+
+        val analytics = TimeWindowAnalytics.analyze(activities, listOf(bobby, wife), TimeWindowPreset.DAILY, testZone, 1440L)
+        assertEquals(60L, analytics.totalMinutes)           // Exact merged wall-clock: 1h (NOT 1.5h!)
+        assertEquals(1380L, analytics.untrackedMinutes)     // Exact remaining 23h
+        assertEquals(150L, analytics.totalAttentionMinutes) // 60m Bobby + 90m Wife = 2.5h scaled attention (2.5x)
+        assertEquals(2.5f, analytics.attentionMultiplier, 0.01f)
+        assertEquals(1.0f, analytics.categorySlices.sumOf { it.percentage.toDouble() }.toFloat(), 0.001f)
     }
 
     @Test
