@@ -357,9 +357,21 @@ fun RecordScreen(
                                     ) {
                                         Icon(
                                             Icons.Default.StopCircle,
-                                            contentDescription = "End activity",
-                                            tint = MaterialTheme.colorScheme.error,
+                                            contentDescription = "Complete activity",
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(2.dp))
+                                    IconButton(
+                                        onClick = { onDeleteActivity(active.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Cancel activity",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
