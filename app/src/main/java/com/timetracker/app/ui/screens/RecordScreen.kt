@@ -113,6 +113,7 @@ fun RecordScreen(
     var editingActivity by remember { mutableStateOf<AttentionActivityDocument?>(null) }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
+    val dateFormatter = DateTimeFormatter.ofPattern("MMM d", locale)
     val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -481,8 +482,16 @@ fun RecordScreen(
         } else {
             items(recentActivities, key = { it.id }) { act ->
                 val primaryColor = act.personIds.firstOrNull()?.let { personMap[it]?.colorHex } ?: 0xFF3B82F6L
-                val startStr = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone).format(timeFormatter)
-                val endStr = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zone).format(timeFormatter) } ?: "Now"
+                val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone)
+                val endZdt = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zone) }
+                val startDateStr = startZdt.format(dateFormatter)
+                val startStr = startZdt.format(timeFormatter)
+                val endStr = endZdt?.format(timeFormatter) ?: "Now"
+                val timeRangeLabel = when {
+                    endZdt == null -> "$startDateStr · $startStr – Now"
+                    startZdt.toLocalDate() == endZdt.toLocalDate() -> "$startDateStr · $startStr – $endStr"
+                    else -> "$startDateStr, $startStr – ${endZdt.format(dateFormatter)}, $endStr"
+                }
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -512,7 +521,7 @@ fun RecordScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "$startStr – $endStr • ${TimeWindowAnalytics.formatDuration(act.durationMinutes)}",
+                                text = "$timeRangeLabel • ${TimeWindowAnalytics.formatDuration(act.durationMinutes)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
