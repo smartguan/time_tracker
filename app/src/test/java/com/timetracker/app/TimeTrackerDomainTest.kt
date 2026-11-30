@@ -131,6 +131,12 @@ class TimeTrackerDomainTest {
         val snap = recommender.buildFactualSnapshot(activities, persons, testZone)
         assertEquals(1, snap.longUnbrokenSessionsCount)
         assertEquals(1, snap.lateNightSessionsCount)
+
+        val morningBucket = analytics.barBuckets.first { it.label.startsWith("Morning") }
+        assertEquals(140L, morningBucket.totalMinutes)
+        assertEquals(20L, morningBucket.segments.first { it.personName == "Bobby" }.minutes)
+        assertEquals(140L, morningBucket.segments.first { it.personName == "Seth" }.minutes)
+        assertEquals(0xFFEC4899L, morningBucket.segments.first { it.personName == "Bobby" }.colorHex)
     }
 
     @Test

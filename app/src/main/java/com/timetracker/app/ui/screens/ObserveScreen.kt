@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -34,6 +35,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -332,21 +335,111 @@ fun ObserveScreen(
                 }
             }
 
-            // Bar Chart
+            // Bar Chart with Person Parameter Dropdown & Stacked Color Bars
             if (analytics.barBuckets.isNotEmpty()) {
                 item {
+                    val windowPeople = remember(analytics.treeBranches) {
+                        analytics.treeBranches.map { it.name to it.colorHex }
+                    }
+                    var selectedBarPerson by remember { mutableStateOf("All") }
+                    var personMenuExpanded by remember { mutableStateOf(false) }
+
+                    // Reset to "All" if the previously selected person is not in the new time window
+                    val effectivePerson = if (selectedBarPerson == "All" || windowPeople.any { it.first == selectedBarPerson }) {
+                        selectedBarPerson
+                    } else {
+                        "All"
+                    }
+
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Time Spent Breakdown",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Time Spent Breakdown",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Box {
+                                    FilterChip(
+                                        selected = effectivePerson != "All",
+                                        onClick = { personMenuExpanded = true },
+                                        label = { Text("Person: $effectivePerson") },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Default.ArrowDropDown,
+                                                contentDescription = "Select person",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = personMenuExpanded,
+                                        onDismissRequest = { personMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("All") },
+                                            onClick = {
+                                                selectedBarPerson = "All"
+                                                personMenuExpanded = false
+                                            }
+                                        )
+                                        windowPeople.forEach { (personName, colorHex) ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .background(Color(colorHex), CircleShape)
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(personName)
+                                                    }
+                                                },
+                                                onClick = {
+                                                    selectedBarPerson = personName
+                                                    personMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(12.dp))
-                            AnimatedBarChart(buckets = analytics.barBuckets)
+                            AnimatedBarChart(
+                                buckets = analytics.barBuckets,
+                                selectedPerson = effectivePerson
+                            )
+                            if (effectivePerson == "All" && windowPeople.size > 1) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    windowPeople.forEach { (personName, colorHex) ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(Color(colorHex), CircleShape)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = personName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -507,9 +600,26 @@ private fun DayTimelineStrip(blocks: List<TimelineBlock>) {
 }
 
 @Composable
-private fun AnimatedBarChart(buckets: List<BarBucket>) {
-    val maxMins = (buckets.maxOfOrNull { it.totalMinutes } ?: 1L).coerceAtLeast(1L)
-    val barColor = MaterialTheme.colorScheme.primary
+private fun AnimatedBarChart(
+    buckets: List<BarBucket>,
+    selectedPerson: String = "All"
+) {
+    val displayedBuckets = remember(buckets, selectedPerson) {
+        buckets.map { bucket ->
+            if (selectedPerson == "All") {
+                Triple(bucket.label, bucket.totalMinutes, bucket.segments)
+            } else {
+                val seg = bucket.segments.firstOrNull { it.personName.equals(selectedPerson, ignoreCase = true) }
+                val mins = seg?.minutes ?: 0L
+                val segList = if (seg != null && mins > 0L) listOf(seg) else emptyList()
+                Triple(bucket.label, mins, segList)
+            }
+        }
+    }
+
+    val maxMins = (displayedBuckets.maxOfOrNull { it.second } ?: 1L).coerceAtLeast(1L)
+    val emptyBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+    val fallbackBarColor = MaterialTheme.colorScheme.primary
 
     Row(
         modifier = Modifier
@@ -518,35 +628,55 @@ private fun AnimatedBarChart(buckets: List<BarBucket>) {
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Bottom
     ) {
-        buckets.forEach { bucket ->
+        displayedBuckets.forEach { (label, mins, segments) ->
             val fraction by animateFloatAsState(
-                targetValue = (bucket.totalMinutes.toFloat() / maxMins.toFloat()).coerceIn(0f, 1f),
+                targetValue = (mins.toFloat() / maxMins.toFloat()).coerceIn(0f, 1f),
                 animationSpec = tween(550),
                 label = "barHeight"
             )
+            val barHeight = (90f * fraction).dp.coerceAtLeast(4.dp)
+
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Bottom
             ) {
-                if (bucket.totalMinutes > 0) {
+                if (mins > 0) {
                     Text(
-                        text = TimeWindowAnalytics.formatDuration(bucket.totalMinutes),
+                        text = TimeWindowAnalytics.formatDuration(mins),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(22.dp)
-                        .height((90f * fraction).dp.coerceAtLeast(4.dp))
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .background(if (bucket.totalMinutes > 0) barColor else barColor.copy(alpha = 0.15f))
-                )
+                if (mins > 0 && segments.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .width(22.dp)
+                            .height(barHeight)
+                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                    ) {
+                        segments.forEach { seg ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(seg.minutes.toFloat().coerceAtLeast(0.1f))
+                                    .background(Color(seg.colorHex))
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .width(22.dp)
+                            .height(barHeight)
+                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                            .background(if (mins > 0) fallbackBarColor else emptyBarColor)
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = bucket.label,
+                    text = label,
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
                     maxLines = 2,

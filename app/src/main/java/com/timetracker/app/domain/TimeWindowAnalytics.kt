@@ -26,9 +26,16 @@ data class CategorySlice(
     val percentage: Float
 )
 
+data class BarSegment(
+    val personName: String,
+    val colorHex: Long,
+    val minutes: Long
+)
+
 data class BarBucket(
     val label: String,
-    val totalMinutes: Long
+    val totalMinutes: Long,
+    val segments: List<BarSegment> = emptyList()
 )
 
 data class TimelineBlock(
@@ -216,7 +223,7 @@ object TimeWindowAnalytics {
             trackedSlices
         }
 
-        val barBuckets = buildBarBuckets(activities, preset, zoneId)
+        val barBuckets = buildBarBuckets(activities, personById, preset, zoneId)
         val timelineBlocks = if (preset == TimeWindowPreset.DAILY) {
             activities.map { act ->
                 val primaryColor = act.personIds.firstOrNull()?.let { personById[it]?.colorHex } ?: 0xFF3B82F6L
@@ -261,10 +268,34 @@ object TimeWindowAnalytics {
 
     private fun buildBarBuckets(
         activities: List<AttentionActivityDocument>,
+        personById: Map<String, PersonDocument>,
         preset: TimeWindowPreset,
         zoneId: ZoneId
     ): List<BarBucket> {
         if (activities.isEmpty()) return emptyList()
+
+        fun makeBucket(label: String, bucketActs: List<AttentionActivityDocument>): BarBucket {
+            val total = bucketActs.sumOf { it.durationMinutes }
+            val segments = bucketActs
+                .flatMap { act ->
+                    val participants = act.personIds.mapNotNull { personById[it] }
+                        .ifEmpty { listOf(PersonDocument(id = "self", name = "Self", relationshipToUser = "Self")) }
+                    participants.map { p -> p to act.durationMinutes }
+                }
+                .groupBy { it.first.id }
+                .map { (_, items) ->
+                    val person = items.first().first
+                    BarSegment(
+                        personName = person.name,
+                        colorHex = person.colorHex,
+                        minutes = items.sumOf { it.second }
+                    )
+                }
+                .filter { it.minutes > 0L }
+                .sortedByDescending { it.minutes }
+            return BarBucket(label = label, totalMinutes = total, segments = segments)
+        }
+
         return when (preset) {
             TimeWindowPreset.DAILY -> {
                 val buckets = mapOf(
@@ -274,41 +305,41 @@ object TimeWindowAnalytics {
                     "Night\n(22-5)" to listOf(22, 23, 0, 1, 2, 3, 4)
                 )
                 buckets.map { (label, hours) ->
-                    val mins = activities.filter {
+                    val filtered = activities.filter {
                         val h = Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).hour
                         h in hours
-                    }.sumOf { it.durationMinutes }
-                    BarBucket(label, mins)
+                    }
+                    makeBucket(label, filtered)
                 }
             }
             TimeWindowPreset.WEEKLY -> {
                 val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
                 days.mapIndexed { idx, label ->
                     val dow = DayOfWeek.of(idx + 1)
-                    val mins = activities.filter {
+                    val filtered = activities.filter {
                         Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).dayOfWeek == dow
-                    }.sumOf { it.durationMinutes }
-                    BarBucket(label, mins)
+                    }
+                    makeBucket(label, filtered)
                 }
             }
             TimeWindowPreset.MONTHLY -> {
                 (1..4).map { weekIdx ->
                     val minDay = (weekIdx - 1) * 7 + 1
                     val maxDay = if (weekIdx == 4) 31 else weekIdx * 7
-                    val mins = activities.filter {
+                    val filtered = activities.filter {
                         val dom = Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).dayOfMonth
                         dom in minDay..maxDay
-                    }.sumOf { it.durationMinutes }
-                    BarBucket("Wk $weekIdx", mins)
+                    }
+                    makeBucket("Wk $weekIdx", filtered)
                 }
             }
             TimeWindowPreset.YEARLY -> {
                 val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
                 months.mapIndexed { idx, label ->
-                    val mins = activities.filter {
+                    val filtered = activities.filter {
                         Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).monthValue == idx + 1
-                    }.sumOf { it.durationMinutes }
-                    BarBucket(label, mins)
+                    }
+                    makeBucket(label, filtered)
                 }
             }
             TimeWindowPreset.CUSTOM -> {
@@ -316,7 +347,7 @@ object TimeWindowAnalytics {
                 activities.groupBy {
                     Instant.ofEpochMilli(it.startTimestampUtc).atZone(zoneId).toLocalDate()
                 }.toSortedMap().map { (date, list) ->
-                    BarBucket(date.format(fmt), list.sumOf { it.durationMinutes })
+                    makeBucket(date.format(fmt), list)
                 }.take(10)
             }
         }
