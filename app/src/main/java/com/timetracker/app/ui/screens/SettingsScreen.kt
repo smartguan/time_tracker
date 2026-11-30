@@ -338,11 +338,16 @@ private fun AppSettingsTab(
                         com.timetracker.app.domain.LlmPricing.formatUsd(usageSummary.avgCostUsdPerDay)
                     } else "—"
                     val avgBatteryLabel = if (usageSummary.batteryActiveDays > 0) {
+                        val mahFormatted = if (usageSummary.avgBatteryMahPerDay < 10.0) {
+                            String.format(java.util.Locale.US, "%.1f", usageSummary.avgBatteryMahPerDay)
+                        } else {
+                            String.format(java.util.Locale.US, "%.0f", usageSummary.avgBatteryMahPerDay)
+                        }
                         String.format(
                             java.util.Locale.US,
-                            "%.2f%% (~%.0f mAh)",
+                            "%.2f%% (~%s mAh)",
                             usageSummary.avgBatteryPctPerDay,
-                            usageSummary.avgBatteryMahPerDay
+                            mahFormatted
                         )
                     } else "Collecting…"
 

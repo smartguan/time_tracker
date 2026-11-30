@@ -86,6 +86,12 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
 
+    androidx.compose.runtime.LaunchedEffect(showSettings) {
+        if (showSettings) {
+            (context.applicationContext as? TimeTrackerApp)?.batteryUsageTracker?.checkpointNow()
+        }
+    }
+
     if (!hasCompletedOnboarding) {
         OnboardingScreen(
             onComplete = { userName, profilePicPath ->
