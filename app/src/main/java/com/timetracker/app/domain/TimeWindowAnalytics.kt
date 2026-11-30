@@ -320,7 +320,6 @@ object TimeWindowAnalytics {
         if (activities.isEmpty()) return emptyList()
 
         fun makeBucket(label: String, bucketActs: List<AttentionActivityDocument>): BarBucket {
-            val total = bucketActs.sumOf { it.durationMinutes }
             val segments = bucketActs
                 .flatMap { act ->
                     val participants = act.personIds.mapNotNull { personById[it] }
@@ -338,7 +337,8 @@ object TimeWindowAnalytics {
                 }
                 .filter { it.minutes > 0L }
                 .sortedByDescending { it.minutes }
-            return BarBucket(label = label, totalMinutes = total, segments = segments)
+            val attentionTotal = segments.sumOf { it.minutes }
+            return BarBucket(label = label, totalMinutes = attentionTotal, segments = segments)
         }
 
         return when (preset) {

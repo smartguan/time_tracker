@@ -367,7 +367,7 @@ fun ObserveScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Time Spent Breakdown",
+                                    text = "Attention Given Trend",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )

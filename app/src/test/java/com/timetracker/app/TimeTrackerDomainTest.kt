@@ -133,7 +133,7 @@ class TimeTrackerDomainTest {
         assertEquals(1, snap.lateNightSessionsCount)
 
         val morningBucket = analytics.barBuckets.first { it.label.startsWith("Morning") }
-        assertEquals(140L, morningBucket.totalMinutes)
+        assertEquals(160L, morningBucket.totalMinutes) // 20m Bobby + 140m Seth Attention Given
         assertEquals(20L, morningBucket.segments.first { it.personName == "Bobby" }.minutes)
         assertEquals(140L, morningBucket.segments.first { it.personName == "Seth" }.minutes)
         assertEquals(0xFFEC4899L, morningBucket.segments.first { it.personName == "Bobby" }.colorHex)
