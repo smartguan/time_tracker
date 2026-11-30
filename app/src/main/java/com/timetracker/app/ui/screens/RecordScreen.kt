@@ -638,7 +638,8 @@ fun RecordScreen(
             }
         } else {
             items(recentActivities, key = { it.id }) { act ->
-                val primaryPerson = act.personIds.firstOrNull()?.let { personMap[it] }
+                val activityPersons = act.personIds.mapNotNull { personMap[it] }
+                val primaryPerson = activityPersons.firstOrNull()
                 val primaryColor = primaryPerson?.colorHex ?: 0xFF3B82F6L
                 val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone)
                 val endZdt = act.endTimestampUtc?.let { Instant.ofEpochMilli(it).atZone(zone) }
@@ -670,11 +671,11 @@ fun RecordScreen(
                             .padding(start = 12.dp, top = 11.dp, bottom = 11.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        com.timetracker.app.ui.components.PersonAvatar(
-                            name = primaryPerson?.name ?: formatPeople(act),
-                            profilePicPath = primaryPerson?.profilePic,
-                            colorHex = primaryColor,
-                            size = 36.dp
+                        com.timetracker.app.ui.components.PersonAvatarGroup(
+                            persons = activityPersons,
+                            fallbackName = formatPeople(act),
+                            fallbackColorHex = primaryColor,
+                            size = 40.dp
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(

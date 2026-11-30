@@ -66,9 +66,142 @@ fun PersonAvatar(
             Text(
                 text = initial,
                 color = Color.White,
-                style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
+                style = when {
+                    size >= 64.dp -> MaterialTheme.typography.headlineMedium
+                    size <= 28.dp -> MaterialTheme.typography.labelMedium
+                    else -> MaterialTheme.typography.titleMedium
+                },
                 fontWeight = FontWeight.Bold
             )
+        }
+    }
+}
+
+/**
+ * Renders 1 avatar cleanly or an overlapping avatar cluster for multi-person activities
+ * inside a consistent square footprint so adjacent list text stays vertically aligned.
+ */
+@Composable
+fun PersonAvatarGroup(
+    persons: List<com.timetracker.app.data.local.PersonDocument>,
+    fallbackName: String,
+    fallbackColorHex: Long = 0xFF3B82F6L,
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = MaterialTheme.colorScheme.surface
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        when (persons.size) {
+            0 -> {
+                PersonAvatar(
+                    name = fallbackName,
+                    profilePicPath = null,
+                    colorHex = fallbackColorHex,
+                    size = size - 2.dp
+                )
+            }
+            1 -> {
+                val p = persons.first()
+                PersonAvatar(
+                    name = p.name,
+                    profilePicPath = p.profilePic,
+                    colorHex = p.colorHex,
+                    size = size - 2.dp
+                )
+            }
+            2 -> {
+                val miniSize = (size.value * 0.66f).dp
+                val first = persons[0]
+                val second = persons[1]
+                PersonAvatar(
+                    name = first.name,
+                    profilePicPath = first.profilePic,
+                    colorHex = first.colorHex,
+                    size = miniSize,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .clip(CircleShape)
+                        .background(borderColor, CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(miniSize + 3.dp)
+                        .clip(CircleShape)
+                        .background(borderColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PersonAvatar(
+                        name = second.name,
+                        profilePicPath = second.profilePic,
+                        colorHex = second.colorHex,
+                        size = miniSize
+                    )
+                }
+            }
+            else -> {
+                val miniSize = (size.value * 0.56f).dp
+                val p0 = persons[0]
+                val p1 = persons[1]
+                val p2 = persons[2]
+                PersonAvatar(
+                    name = p0.name,
+                    profilePicPath = p0.profilePic,
+                    colorHex = p0.colorHex,
+                    size = miniSize,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(miniSize + 2.dp)
+                        .clip(CircleShape)
+                        .background(borderColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PersonAvatar(
+                        name = p1.name,
+                        profilePicPath = p1.profilePic,
+                        colorHex = p1.colorHex,
+                        size = miniSize
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .size(miniSize + 2.dp)
+                        .clip(CircleShape)
+                        .background(borderColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (persons.size == 3) {
+                        PersonAvatar(
+                            name = p2.name,
+                            profilePicPath = p2.profilePic,
+                            colorHex = p2.colorHex,
+                            size = miniSize
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(miniSize)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+${persons.size - 2}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
