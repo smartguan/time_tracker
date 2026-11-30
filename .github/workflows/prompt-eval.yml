@@ -4,37 +4,92 @@ on:
   push:
     paths:
       - 'app/src/main/java/com/timetracker/app/domain/LlmSemanticEngine.kt'
+      - 'app/src/main/java/com/timetracker/app/voice/AudioClipRecorder.kt'
       - 'evals/**'
-      - 'app/src/test/**'
+      - 'app/src/test/java/com/timetracker/app/*EvalTest.kt'
       - '.github/workflows/prompt-eval.yml'
   pull_request:
     paths:
       - 'app/src/main/java/com/timetracker/app/domain/LlmSemanticEngine.kt'
+      - 'app/src/main/java/com/timetracker/app/voice/AudioClipRecorder.kt'
       - 'evals/**'
-      - 'app/src/test/**'
+      - 'app/src/test/java/com/timetracker/app/*EvalTest.kt'
   workflow_dispatch:
+    inputs:
+      run_audio_eval:
+        description: 'Also run Multimodal Direct-Audio Eval (33 audio clips)'
+        required: false
+        default: 'false'
 
 jobs:
   eval:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Detect Affected Eval Suites
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_prompt=true" >> "$GITHUB_OUTPUT"
+            echo "run_consolidation=true" >> "$GITHUB_OUTPUT"
+            echo "run_audio=${{ github.event.inputs.run_audio_eval }}" >> "$GITHUB_OUTPUT"
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD || true)
+            echo "Changed files:"
+            echo "$CHANGED"
+            RUN_PROMPT=false
+            RUN_CONSOL=false
+            RUN_AUDIO=false
+            if echo "$CHANGED" | grep -qE 'LlmSemanticEngine\.kt|evals/golden_dataset\.json|PromptOfflineEvalTest\.kt'; then
+              RUN_PROMPT=true
+            fi
+            if echo "$CHANGED" | grep -qE 'LlmSemanticEngine\.kt|evals/start_end_consolidation_dataset\.json|StartEndConsolidationEvalTest\.kt'; then
+              RUN_CONSOL=true
+            fi
+            if echo "$CHANGED" | grep -qE 'AudioClipRecorder\.kt|evals/generate_audio_dataset\.py|MultimodalAudioEvalTest\.kt'; then
+              RUN_AUDIO=true
+            fi
+            echo "run_prompt=$RUN_PROMPT" >> "$GITHUB_OUTPUT"
+            echo "run_consolidation=$RUN_CONSOL" >> "$GITHUB_OUTPUT"
+            echo "run_audio=$RUN_AUDIO" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Classification Prompt Eval
+        if: steps.changes.outputs.run_prompt == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: ./gradlew testDebugUnitTest --tests "com.timetracker.app.PromptOfflineEvalTest" --info
+
+      - name: Run Start/End Consolidation Eval
+        if: steps.changes.outputs.run_consolidation == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: ./gradlew testDebugUnitTest --tests "com.timetracker.app.StartEndConsolidationEvalTest" --info
+
       - name: Cache Synthetic Audio Golden Dataset
+        if: steps.changes.outputs.run_audio == 'true'
         uses: actions/cache@v4
         with:
           path: evals/audio
-          key: gemini-tts-audio-${{ hashFiles('evals/golden_dataset.json', 'evals/generate_audio_dataset.py') }}
-      - name: Synthesize Missing Golden Audio Clips (edge-tts / Gemini TTS / gTTS)
+          key: tts-audio-${{ hashFiles('evals/golden_dataset.json', 'evals/generate_audio_dataset.py') }}
+
+      - name: Synthesize Missing Golden Audio Clips
+        if: steps.changes.outputs.run_audio == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           pip install -q edge-tts gTTS
           python3 evals/generate_audio_dataset.py
-      - name: Run Offline, Text, Consolidation & Multimodal Audio Evals
+
+      - name: Run Multimodal Direct-Audio Eval
+        if: steps.changes.outputs.run_audio == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: ./gradlew testDebugUnitTest --info
+        run: ./gradlew testDebugUnitTest --tests "com.timetracker.app.MultimodalAudioEvalTest" --info
