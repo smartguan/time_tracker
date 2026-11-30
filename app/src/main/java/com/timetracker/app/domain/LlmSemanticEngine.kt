@@ -134,52 +134,59 @@ class GeminiHttpTransport : LlmTransport {
         }
 
         var lastError: Exception? = null
-        for (modelId in modelCandidates) {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("x-goog-api-key", apiKey.trim())
-                connectTimeout = 10_000
-                readTimeout = 30_000
-                doOutput = true
-            }
-
-            val requestBody = JSONObject().apply {
-                put("contents", JSONArray().put(JSONObject().put("parts", contentParts)))
-                put("generationConfig", JSONObject().apply {
-                    put("responseMimeType", "application/json")
-                    put("temperature", 0.1)
-                })
-            }.toString()
-
-            conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code in 200..299) {
-                val root = JSONObject(body)
-                val parts = root.getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-
-                var answerText = ""
-                for (i in 0 until parts.length()) {
-                    val part = parts.getJSONObject(i)
-                    if (!part.optBoolean("thought", false) && part.has("text")) {
-                        answerText = part.getString("text")
+        for (attempt in 0 until 2) {
+            if (attempt > 0) Thread.sleep(2000L)
+            for (modelId in modelCandidates) {
+                try {
+                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("x-goog-api-key", apiKey.trim())
+                        connectTimeout = 10_000
+                        readTimeout = 30_000
+                        doOutput = true
                     }
-                }
-                if (answerText.isBlank() && parts.length() > 0) {
-                    answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
-                }
-                return@withContext extractJsonObject(answerText)
-            }
 
-            lastError = IllegalStateException("Gemini ($modelId) HTTP $code: ${body.take(350)}")
-            if (code != 503 && code != 429) break
+                    val requestBody = JSONObject().apply {
+                        put("contents", JSONArray().put(JSONObject().put("parts", contentParts)))
+                        put("generationConfig", JSONObject().apply {
+                            put("responseMimeType", "application/json")
+                            put("temperature", 0.1)
+                        })
+                    }.toString()
+
+                    conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
+
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (code in 200..299) {
+                        val root = JSONObject(body)
+                        val parts = root.getJSONArray("candidates")
+                            .getJSONObject(0)
+                            .getJSONObject("content")
+                            .getJSONArray("parts")
+
+                        var answerText = ""
+                        for (i in 0 until parts.length()) {
+                            val part = parts.getJSONObject(i)
+                            if (!part.optBoolean("thought", false) && part.has("text")) {
+                                answerText = part.getString("text")
+                            }
+                        }
+                        if (answerText.isBlank() && parts.length() > 0) {
+                            answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
+                        }
+                        return@withContext extractJsonObject(answerText)
+                    }
+
+                    lastError = IllegalStateException("Gemini ($modelId) HTTP $code: ${body.take(350)}")
+                    if (code != 503 && code != 429) throw lastError
+                } catch (ex: java.net.SocketTimeoutException) {
+                    lastError = ex
+                }
+            }
         }
 
         throw lastError ?: IllegalStateException("Gemini API request failed.")

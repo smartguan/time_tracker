@@ -6,6 +6,7 @@ on:
       - 'app/src/main/java/com/timetracker/app/domain/LlmSemanticEngine.kt'
       - 'evals/**'
       - 'app/src/test/**'
+      - '.github/workflows/prompt-eval.yml'
   pull_request:
     paths:
       - 'app/src/main/java/com/timetracker/app/domain/LlmSemanticEngine.kt'
@@ -22,7 +23,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Run Offline & Golden Prompt Evaluation
+      - name: Cache Synthetic Audio Golden Dataset
+        uses: actions/cache@v4
+        with:
+          path: evals/audio
+          key: gemini-tts-audio-${{ hashFiles('evals/golden_dataset.json', 'evals/generate_audio_dataset.py') }}
+      - name: Synthesize Missing Golden Audio Clips (Gemini TTS)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 evals/generate_audio_dataset.py
+      - name: Run Offline, Text, Consolidation & Multimodal Audio Evals
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: ./gradlew testDebugUnitTest --info
