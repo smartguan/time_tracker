@@ -50,9 +50,11 @@ class MultimodalAudioEvalTest {
 
         for (i in 0 until cases.length()) {
             val id = cases.getJSONObject(i).getString("id")
-            val audioFile = File(audioDir, "$id.wav")
-            assertTrue("Missing audio clip for golden case '$id': ${audioFile.path}", audioFile.exists())
-            assertTrue("Audio clip for '$id' is empty", audioFile.length() > 4000L)
+            val mp3 = File(audioDir, "$id.mp3")
+            val wav = File(audioDir, "$id.wav")
+            val audioFile = if (mp3.exists()) mp3 else wav
+            assertTrue("Missing audio clip for golden case '$id' (.mp3 or .wav)", audioFile.exists())
+            assertTrue("Audio clip for '$id' is empty", audioFile.length() > 1000L)
         }
     }
 
@@ -78,7 +80,10 @@ class MultimodalAudioEvalTest {
             if (i > 0) withContext(Dispatchers.IO) { Thread.sleep(1500) }
             val c = cases.getJSONObject(i)
             val id = c.getString("id")
-            val audioFile = File(audioDir, "$id.wav")
+            val mp3 = File(audioDir, "$id.mp3")
+            val wav = File(audioDir, "$id.wav")
+            val audioFile = if (mp3.exists()) mp3 else wav
+            val mimeType = if (audioFile.extension.equals("wav", ignoreCase = true)) "audio/wav" else "audio/mpeg"
             val audioBytes = audioFile.readBytes()
             val existingPersons = presetPersons(
                 c.optString("existingTreePreset", "").ifBlank { c.optString("activeSessionPreset", "") }
@@ -89,7 +94,7 @@ class MultimodalAudioEvalTest {
                 mode = AiEngineMode.CLOUD_FLASH_LITE,
                 apiKey = apiKey,
                 audioBytes = audioBytes,
-                mimeType = "audio/wav",
+                mimeType = mimeType,
                 activeActivities = activeActivities,
                 existingPersons = existingPersons,
                 now = fixedNow,

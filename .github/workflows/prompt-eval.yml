@@ -28,10 +28,12 @@ jobs:
         with:
           path: evals/audio
           key: gemini-tts-audio-${{ hashFiles('evals/golden_dataset.json', 'evals/generate_audio_dataset.py') }}
-      - name: Synthesize Missing Golden Audio Clips (Gemini TTS)
+      - name: Synthesize Missing Golden Audio Clips (edge-tts / Gemini TTS / gTTS)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python3 evals/generate_audio_dataset.py
+        run: |
+          pip install -q edge-tts gTTS
+          python3 evals/generate_audio_dataset.py
       - name: Run Offline, Text, Consolidation & Multimodal Audio Evals
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
