@@ -161,9 +161,6 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         store.observeCompletedActivitiesInRange(fromMs, toMs)
     }
 
-    private val recommendWindowActivities: StateFlow<List<AttentionActivityDocument>> = recommendWindowActivitiesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     val observeState: StateFlow<ObserveUiState> = combine(
         _windowConfig,
         windowActivitiesFlow,
@@ -733,14 +730,6 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             zoneId = zone
         )
         val windowMinutes = ((toMs - fromMs) / 60_000L).coerceAtLeast(1L)
-        val persons = allPersons.value
-        val activities = recommendWindowActivities.value
-        if (activities.isEmpty()) {
-            _aiRecommendations.value = Triple(emptyList(), false, "No completed activities in this time window. Pick another window or log activities first.")
-            return
-        }
-        val snapshot = app.recommendationEngine.buildFactualSnapshot(activities, persons, zone)
-        val analytics = TimeWindowAnalytics.analyze(activities, persons, cfg.preset, zone, windowMinutes)
         val windowLabel = when (cfg.preset) {
             TimeWindowPreset.DAILY -> "${cfg.anchorDate} (Daily)"
             TimeWindowPreset.WEEKLY -> "Week of ${cfg.anchorDate} (Weekly)"
@@ -750,6 +739,17 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         viewModelScope.launch {
+            val persons = store.getPersons()
+            val activities = store.getActivities()
+                .filter { !it.isActive && it.startTimestampUtc in fromMs until toMs }
+                .sortedBy { it.startTimestampUtc }
+            if (activities.isEmpty()) {
+                _aiRecommendations.value = Triple(emptyList(), false, "No completed activities in this time window. Pick another window or log activities first.")
+                return@launch
+            }
+            val snapshot = app.recommendationEngine.buildFactualSnapshot(activities, persons, zone)
+            val analytics = TimeWindowAnalytics.analyze(activities, persons, cfg.preset, zone, windowMinutes)
+
             _aiRecommendations.value = Triple(_aiRecommendations.value.first, true, null)
             val result = app.recommendationEngine.fetchGeminiResearchRecommendations(
                 apiKey = key,

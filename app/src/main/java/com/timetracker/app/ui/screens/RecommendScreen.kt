@@ -250,7 +250,7 @@ fun RecommendScreen(
                         } else {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Analyze Window with Gemini Research AI")
+                            Text("Analyze with Gemini Research AI")
                         }
                     }
                     if (state.aiError != null) {
