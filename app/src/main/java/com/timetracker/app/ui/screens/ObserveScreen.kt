@@ -94,12 +94,28 @@ fun ObserveScreen(
     val analytics = state.analytics
     val shortDateFmt = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()) }
 
+    val today = LocalDate.now()
     val windowTitle = when (state.preset) {
-        TimeWindowPreset.TODAY -> "Today · ${LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))}"
-        TimeWindowPreset.DAILY -> state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
-        TimeWindowPreset.WEEKLY -> "Week of ${state.anchorDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
-        TimeWindowPreset.MONTHLY -> state.anchorDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
-        TimeWindowPreset.YEARLY -> state.anchorDate.year.toString()
+        TimeWindowPreset.DAILY -> when (state.anchorDate) {
+            today -> "Today · ${state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))}"
+            today.minusDays(1) -> "Yesterday · ${state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))}"
+            else -> state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
+        }
+        TimeWindowPreset.WEEKLY -> {
+            val mon = state.anchorDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+            val sun = mon.plusDays(6)
+            val fmt = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+            val prefix = if (today in mon..sun) "This Week · " else "Week of "
+            if (today in mon..sun) "$prefix${mon.format(fmt)} – ${sun.format(fmt)}"
+            else "Week of ${mon.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
+        }
+        TimeWindowPreset.MONTHLY -> {
+            val formatted = state.anchorDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+            if (state.anchorDate.year == today.year && state.anchorDate.month == today.month) "This Month · $formatted" else formatted
+        }
+        TimeWindowPreset.YEARLY -> {
+            if (state.anchorDate.year == today.year) "This Year · ${state.anchorDate.year}" else state.anchorDate.year.toString()
+        }
         TimeWindowPreset.CUSTOM -> "${state.customStart.format(shortDateFmt)} → ${state.customEnd.format(shortDateFmt)}"
     }
 
@@ -322,7 +338,7 @@ fun ObserveScreen(
             }
 
             // 24-Hour Timeline Strip (Daily mode)
-            if ((state.preset == TimeWindowPreset.TODAY || state.preset == TimeWindowPreset.DAILY) && analytics.timelineBlocks.isNotEmpty()) {
+            if (state.preset == TimeWindowPreset.DAILY && analytics.timelineBlocks.isNotEmpty()) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
