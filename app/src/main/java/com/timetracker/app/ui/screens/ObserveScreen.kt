@@ -95,6 +95,7 @@ fun ObserveScreen(
     val shortDateFmt = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()) }
 
     val windowTitle = when (state.preset) {
+        TimeWindowPreset.TODAY -> "Today · ${LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))}"
         TimeWindowPreset.DAILY -> state.anchorDate.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
         TimeWindowPreset.WEEKLY -> "Week of ${state.anchorDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
         TimeWindowPreset.MONTHLY -> state.anchorDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
@@ -321,7 +322,7 @@ fun ObserveScreen(
             }
 
             // 24-Hour Timeline Strip (Daily mode)
-            if (state.preset == TimeWindowPreset.DAILY && analytics.timelineBlocks.isNotEmpty()) {
+            if ((state.preset == TimeWindowPreset.TODAY || state.preset == TimeWindowPreset.DAILY) && analytics.timelineBlocks.isNotEmpty()) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),

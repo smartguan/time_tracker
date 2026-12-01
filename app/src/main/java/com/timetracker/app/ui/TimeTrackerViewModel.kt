@@ -47,7 +47,7 @@ data class RecordUiState(
 )
 
 data class ObserveUiState(
-    val preset: TimeWindowPreset = TimeWindowPreset.DAILY,
+    val preset: TimeWindowPreset = TimeWindowPreset.TODAY,
     val anchorDate: LocalDate = LocalDate.now(),
     val customStart: LocalDate = LocalDate.now().minusDays(6),
     val customEnd: LocalDate = LocalDate.now(),
@@ -67,7 +67,7 @@ data class ObserveUiState(
 )
 
 data class RecommendUiState(
-    val preset: TimeWindowPreset = TimeWindowPreset.DAILY,
+    val preset: TimeWindowPreset = TimeWindowPreset.TODAY,
     val anchorDate: LocalDate = LocalDate.now(),
     val customStart: LocalDate = LocalDate.now().minusDays(6),
     val customEnd: LocalDate = LocalDate.now(),
@@ -90,7 +90,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _windowConfig = MutableStateFlow(
         WindowConfig(
-            preset = TimeWindowPreset.DAILY,
+            preset = TimeWindowPreset.TODAY,
             anchorDate = LocalDate.now(),
             customStart = LocalDate.now().minusDays(6),
             customEnd = LocalDate.now()
@@ -99,7 +99,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _recommendWindowConfig = MutableStateFlow(
         WindowConfig(
-            preset = TimeWindowPreset.DAILY,
+            preset = TimeWindowPreset.TODAY,
             anchorDate = LocalDate.now(),
             customStart = LocalDate.now().minusDays(6),
             customEnd = LocalDate.now()
@@ -669,19 +669,28 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     // --- Observe Window Actions ---
     fun selectWindowPreset(preset: TimeWindowPreset) {
-        _windowConfig.update { it.copy(preset = preset) }
+        _windowConfig.update { cfg ->
+            if (preset == TimeWindowPreset.TODAY) {
+                cfg.copy(preset = preset, anchorDate = LocalDate.now())
+            } else {
+                cfg.copy(preset = preset)
+            }
+        }
     }
 
     fun shiftAnchorDate(delta: Long) {
         _windowConfig.update { cfg ->
-            val next = when (cfg.preset) {
-                TimeWindowPreset.DAILY -> cfg.anchorDate.plusDays(delta)
-                TimeWindowPreset.WEEKLY -> cfg.anchorDate.plusWeeks(delta)
-                TimeWindowPreset.MONTHLY -> cfg.anchorDate.plusMonths(delta)
-                TimeWindowPreset.YEARLY -> cfg.anchorDate.plusYears(delta)
-                TimeWindowPreset.CUSTOM -> cfg.anchorDate
+            when (cfg.preset) {
+                TimeWindowPreset.TODAY -> cfg.copy(
+                    preset = TimeWindowPreset.DAILY,
+                    anchorDate = LocalDate.now().plusDays(delta)
+                )
+                TimeWindowPreset.DAILY -> cfg.copy(anchorDate = cfg.anchorDate.plusDays(delta))
+                TimeWindowPreset.WEEKLY -> cfg.copy(anchorDate = cfg.anchorDate.plusWeeks(delta))
+                TimeWindowPreset.MONTHLY -> cfg.copy(anchorDate = cfg.anchorDate.plusMonths(delta))
+                TimeWindowPreset.YEARLY -> cfg.copy(anchorDate = cfg.anchorDate.plusYears(delta))
+                TimeWindowPreset.CUSTOM -> cfg
             }
-            cfg.copy(anchorDate = next)
         }
     }
 
@@ -691,20 +700,29 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     // --- Recommend Window & AI Actions ---
     fun selectRecommendWindowPreset(preset: TimeWindowPreset) {
-        _recommendWindowConfig.update { it.copy(preset = preset) }
+        _recommendWindowConfig.update { cfg ->
+            if (preset == TimeWindowPreset.TODAY) {
+                cfg.copy(preset = preset, anchorDate = LocalDate.now())
+            } else {
+                cfg.copy(preset = preset)
+            }
+        }
         _aiRecommendations.update { Triple(it.first, it.second, null) }
     }
 
     fun shiftRecommendAnchorDate(delta: Long) {
         _recommendWindowConfig.update { cfg ->
-            val next = when (cfg.preset) {
-                TimeWindowPreset.DAILY -> cfg.anchorDate.plusDays(delta)
-                TimeWindowPreset.WEEKLY -> cfg.anchorDate.plusWeeks(delta)
-                TimeWindowPreset.MONTHLY -> cfg.anchorDate.plusMonths(delta)
-                TimeWindowPreset.YEARLY -> cfg.anchorDate.plusYears(delta)
-                TimeWindowPreset.CUSTOM -> cfg.anchorDate
+            when (cfg.preset) {
+                TimeWindowPreset.TODAY -> cfg.copy(
+                    preset = TimeWindowPreset.DAILY,
+                    anchorDate = LocalDate.now().plusDays(delta)
+                )
+                TimeWindowPreset.DAILY -> cfg.copy(anchorDate = cfg.anchorDate.plusDays(delta))
+                TimeWindowPreset.WEEKLY -> cfg.copy(anchorDate = cfg.anchorDate.plusWeeks(delta))
+                TimeWindowPreset.MONTHLY -> cfg.copy(anchorDate = cfg.anchorDate.plusMonths(delta))
+                TimeWindowPreset.YEARLY -> cfg.copy(anchorDate = cfg.anchorDate.plusYears(delta))
+                TimeWindowPreset.CUSTOM -> cfg
             }
-            cfg.copy(anchorDate = next)
         }
         _aiRecommendations.update { Triple(it.first, it.second, null) }
     }
@@ -731,6 +749,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         )
         val windowMinutes = ((toMs - fromMs) / 60_000L).coerceAtLeast(1L)
         val windowLabel = when (cfg.preset) {
+            TimeWindowPreset.TODAY -> "${LocalDate.now(zone)} (Today)"
             TimeWindowPreset.DAILY -> "${cfg.anchorDate} (Daily)"
             TimeWindowPreset.WEEKLY -> "Week of ${cfg.anchorDate} (Weekly)"
             TimeWindowPreset.MONTHLY -> "${cfg.anchorDate.month} ${cfg.anchorDate.year} (Monthly)"

@@ -11,6 +11,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 enum class TimeWindowPreset(val label: String) {
+    TODAY("Today"),
     DAILY("Daily"),
     WEEKLY("Weekly"),
     MONTHLY("Monthly"),
@@ -100,6 +101,10 @@ object TimeWindowAnalytics {
         zoneId: ZoneId
     ): Pair<Long, Long> {
         val (startDate, endExclusive) = when (preset) {
+            TimeWindowPreset.TODAY -> {
+                val today = LocalDate.now(zoneId)
+                today to today.plusDays(1)
+            }
             TimeWindowPreset.DAILY -> anchorDate to anchorDate.plusDays(1)
             TimeWindowPreset.WEEKLY -> {
                 val monday = anchorDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -304,7 +309,7 @@ object TimeWindowAnalytics {
     }
 
     private fun defaultWindowMinutes(preset: TimeWindowPreset): Long = when (preset) {
-        TimeWindowPreset.DAILY -> 24L * 60L
+        TimeWindowPreset.TODAY, TimeWindowPreset.DAILY -> 24L * 60L
         TimeWindowPreset.WEEKLY -> 7L * 24L * 60L
         TimeWindowPreset.MONTHLY -> 30L * 24L * 60L
         TimeWindowPreset.YEARLY -> 365L * 24L * 60L
@@ -342,7 +347,7 @@ object TimeWindowAnalytics {
         }
 
         return when (preset) {
-            TimeWindowPreset.DAILY -> {
+            TimeWindowPreset.TODAY, TimeWindowPreset.DAILY -> {
                 val buckets = mapOf(
                     "Morning\n(5-12)" to (5..11),
                     "Afternoon\n(12-17)" to (12..16),
