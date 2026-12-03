@@ -207,12 +207,14 @@ fun RecordScreen(
             }
         }
 
-        // Playful, minimal Voice Recorder Hero Card
+        // Playful, minimal Voice Recorder Hero Card (Light & Dark mode adaptive)
         item {
-            val cardGradient = if (state.isListening) {
-                Brush.linearGradient(listOf(Color(0xFFFFF1F2), Color(0xFFFCE7F3)))
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFEEF2FF), Color(0xFFE0F2FE)))
+            val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val cardGradient = when {
+                isDark && state.isListening -> Brush.linearGradient(listOf(Color(0xFF2E1422), Color(0xFF3F172E)))
+                isDark -> Brush.linearGradient(listOf(Color(0xFF151E34), Color(0xFF1E1B4B)))
+                state.isListening -> Brush.linearGradient(listOf(Color(0xFFFFF1F2), Color(0xFFFCE7F3)))
+                else -> Brush.linearGradient(listOf(Color(0xFFEEF2FF), Color(0xFFE0F2FE)))
             }
             val orbGradient = if (state.isListening) {
                 Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFEC4899)))
@@ -228,7 +230,7 @@ fun RecordScreen(
                     .background(cardGradient)
                     .border(
                         width = 1.dp,
-                        color = haloColor.copy(alpha = 0.16f),
+                        color = haloColor.copy(alpha = if (isDark) 0.30f else 0.16f),
                         shape = RoundedCornerShape(28.dp)
                     )
             ) {
@@ -245,7 +247,7 @@ fun RecordScreen(
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = "Voice tips & engine info",
-                            tint = haloColor.copy(alpha = 0.65f),
+                            tint = if (isDark) Color(0xFFA5B4FC) else haloColor.copy(alpha = 0.65f),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -301,7 +303,7 @@ fun RecordScreen(
                                 .size(106.dp)
                                 .scale(if (state.isListening) listenPulseOuter else idleBreath)
                                 .background(
-                                    color = haloColor.copy(alpha = if (state.isListening) 0.18f else 0.11f),
+                                    color = haloColor.copy(alpha = if (state.isListening) 0.22f else 0.14f),
                                     shape = CircleShape
                                 )
                         )
@@ -311,7 +313,7 @@ fun RecordScreen(
                                 .size(96.dp)
                                 .scale(if (state.isListening) listenPulseInner else (1f + (idleBreath - 1f) * 0.5f))
                                 .background(
-                                    color = haloColor.copy(alpha = if (state.isListening) 0.28f else 0.16f),
+                                    color = haloColor.copy(alpha = if (state.isListening) 0.32f else 0.20f),
                                     shape = CircleShape
                                 )
                         )
@@ -366,25 +368,26 @@ fun RecordScreen(
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E293B)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
 
                     AnimatedVisibility(visible = state.liveTranscript.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                             modifier = Modifier.padding(top = 10.dp)
                         ) {
                             Text(
                                 text = "\"${state.liveTranscript}\"",
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    // Clean pill text input — no placeholder clutter
+                    // Clean pill text input — adaptive Light & Dark contrast, no placeholder clutter
                     OutlinedTextField(
                         value = state.manualInput,
                         onValueChange = onManualInputChanged,
@@ -393,16 +396,19 @@ fun RecordScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White.copy(alpha = 0.92f),
-                            unfocusedContainerColor = Color.White.copy(alpha = 0.78f),
-                            focusedBorderColor = haloColor.copy(alpha = 0.6f),
-                            unfocusedBorderColor = haloColor.copy(alpha = 0.18f)
+                            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                            focusedBorderColor = haloColor.copy(alpha = 0.7f),
+                            unfocusedBorderColor = haloColor.copy(alpha = if (isDark) 0.35f else 0.18f)
                         ),
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Keyboard,
                                 contentDescription = "Type activity",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -417,7 +423,7 @@ fun RecordScreen(
                                     tint = if (state.manualInput.isNotBlank() && !state.isProcessingLlm) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     },
                                     modifier = Modifier.size(20.dp)
                                 )
