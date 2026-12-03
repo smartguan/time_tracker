@@ -157,8 +157,18 @@ fun RecommendScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TimeWindowPreset.entries.forEach { preset ->
+                    val isCurrentPeriodSelected = state.preset == preset && when (preset) {
+                        TimeWindowPreset.DAILY -> state.anchorDate == today
+                        TimeWindowPreset.WEEKLY -> {
+                            val mon = state.anchorDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                            today in mon..mon.plusDays(6)
+                        }
+                        TimeWindowPreset.MONTHLY -> state.anchorDate.year == today.year && state.anchorDate.month == today.month
+                        TimeWindowPreset.YEARLY -> state.anchorDate.year == today.year
+                        TimeWindowPreset.CUSTOM -> true
+                    }
                     FilterChip(
-                        selected = state.preset == preset,
+                        selected = isCurrentPeriodSelected,
                         onClick = {
                             if (preset == TimeWindowPreset.CUSTOM) {
                                 onSetCustomRange(state.customStart, state.customEnd)

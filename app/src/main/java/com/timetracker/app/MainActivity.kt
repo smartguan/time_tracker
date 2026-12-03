@@ -87,6 +87,21 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
 
+    androidx.compose.runtime.LaunchedEffect(selectedTab) {
+        vm.syncDateIfRolledOver()
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                vm.syncDateIfRolledOver()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     androidx.compose.runtime.LaunchedEffect(showSettings) {
         if (showSettings) {
             (context.applicationContext as? TimeTrackerApp)?.batteryUsageTracker?.checkpointNow()

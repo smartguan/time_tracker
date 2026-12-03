@@ -88,23 +88,51 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     private val _recordState = MutableStateFlow(RecordUiState())
     val recordState: StateFlow<RecordUiState> = _recordState.asStateFlow()
 
+    private var lastKnownToday: LocalDate = LocalDate.now()
+
     private val _windowConfig = MutableStateFlow(
         WindowConfig(
             preset = TimeWindowPreset.DAILY,
-            anchorDate = LocalDate.now(),
-            customStart = LocalDate.now().minusDays(6),
-            customEnd = LocalDate.now()
+            anchorDate = lastKnownToday,
+            customStart = lastKnownToday.minusDays(6),
+            customEnd = lastKnownToday
         )
     )
 
     private val _recommendWindowConfig = MutableStateFlow(
         WindowConfig(
             preset = TimeWindowPreset.DAILY,
-            anchorDate = LocalDate.now(),
-            customStart = LocalDate.now().minusDays(6),
-            customEnd = LocalDate.now()
+            anchorDate = lastKnownToday,
+            customStart = lastKnownToday.minusDays(6),
+            customEnd = lastKnownToday
         )
     )
+
+    /**
+     * Automatically advances Observe and Recommend windows when the calendar date rolls over
+     * while the app stays alive in memory overnight.
+     */
+    fun syncDateIfRolledOver() {
+        val nowToday = LocalDate.now()
+        if (nowToday == lastKnownToday) return
+        val prevToday = lastKnownToday
+        lastKnownToday = nowToday
+
+        _windowConfig.update { cfg ->
+            if (cfg.preset != TimeWindowPreset.CUSTOM && cfg.anchorDate == prevToday) {
+                cfg.copy(anchorDate = nowToday)
+            } else {
+                cfg
+            }
+        }
+        _recommendWindowConfig.update { cfg ->
+            if (cfg.preset != TimeWindowPreset.CUSTOM && cfg.anchorDate == prevToday) {
+                cfg.copy(anchorDate = nowToday)
+            } else {
+                cfg
+            }
+        }
+    }
 
     private val _aiEngineMode = MutableStateFlow(
         runCatching {
