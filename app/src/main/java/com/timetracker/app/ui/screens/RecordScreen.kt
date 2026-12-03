@@ -114,7 +114,7 @@ fun RecordScreen(
     onDismissPending: () -> Unit,
     onEndActiveNow: (String) -> Unit,
     onDebugCopied: (String) -> Unit,
-    onCorrectActivity: (String, String, String, String, String, Long?) -> Unit,
+    onCorrectActivity: (String, String, String, String, String, Long?, Long?) -> Unit,
     onDeleteActivity: (String) -> Unit,
     onSeedDemo: () -> Unit
 ) {
@@ -795,12 +795,14 @@ fun RecordScreen(
     }
 
     editingActivity?.let { act ->
+        val context = androidx.compose.ui.platform.LocalContext.current
         val initialPeople = formatPeople(act)
         val isCompleted = act.endTimestampUtc != null
         val initialDurationMins = act.durationMinutes.coerceAtLeast(1L)
         var peopleDraft by remember(act.id) { mutableStateOf(initialPeople) }
         var actionDraft by remember(act.id) { mutableStateOf(act.actionType) }
         var detailDraft by remember(act.id) { mutableStateOf(act.details) }
+        var startMsDraft by remember(act.id) { mutableLongStateOf(act.startTimestampUtc) }
         var hoursDraft by remember(act.id) { mutableStateOf((initialDurationMins / 60L).toString()) }
         var minutesDraft by remember(act.id) { mutableStateOf((initialDurationMins % 60L).toString()) }
 
@@ -808,6 +810,7 @@ fun RecordScreen(
         val parsedMins = minutesDraft.toLongOrNull()?.coerceIn(0L, 59L) ?: 0L
         val editedTotalMins = (parsedHours * 60L) + parsedMins
         val durationValid = !isCompleted || editedTotalMins >= 1L
+        val startZdtDraft = Instant.ofEpochMilli(startMsDraft).atZone(zone)
 
         val durationPresets = listOf(
             "15m" to 15L,
@@ -816,6 +819,12 @@ fun RecordScreen(
             "1h" to 60L,
             "1.5h" to 90L,
             "2h" to 120L
+        )
+        val startShiftPresets = listOf(
+            "-1h" to -60L,
+            "-30m" to -30L,
+            "-15m" to -15L,
+            "+15m" to 15L
         )
 
         AlertDialog(
@@ -883,6 +892,65 @@ fun RecordScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    // Editable Start Date & Time (works for both active & completed activities)
+                    Text(
+                        text = "Start Time",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                android.app.DatePickerDialog(
+                                    context,
+                                    { _, y, m, d ->
+                                        val updated = startZdtDraft.withYear(y).withMonth(m + 1).withDayOfMonth(d)
+                                        startMsDraft = updated.toInstant().toEpochMilli()
+                                    },
+                                    startZdtDraft.year,
+                                    startZdtDraft.monthValue - 1,
+                                    startZdtDraft.dayOfMonth
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(startZdtDraft.format(dateFormatter), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                android.app.TimePickerDialog(
+                                    context,
+                                    { _, hourOfDay, minute ->
+                                        val updated = startZdtDraft.withHour(hourOfDay).withMinute(minute).withSecond(0)
+                                        startMsDraft = updated.toInstant().toEpochMilli()
+                                    },
+                                    startZdtDraft.hour,
+                                    startZdtDraft.minute,
+                                    false
+                                ).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(startZdtDraft.format(timeFormatter), maxLines = 1)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        startShiftPresets.forEach { (label, deltaMins) ->
+                            AssistChip(
+                                onClick = { startMsDraft += deltaMins * 60_000L },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
                     if (isCompleted) {
                         Text(
                             text = "Duration",
@@ -935,14 +1003,13 @@ fun RecordScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        val previewStartZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zone)
                         val previewEndZdt = Instant.ofEpochMilli(
-                            act.startTimestampUtc + (editedTotalMins.coerceAtLeast(1L) * 60_000L)
+                            startMsDraft + (editedTotalMins.coerceAtLeast(1L) * 60_000L)
                         ).atZone(zone)
-                        val previewText = if (previewStartZdt.toLocalDate() == previewEndZdt.toLocalDate()) {
-                            "${previewStartZdt.format(dateFormatter)} · ${previewStartZdt.format(timeFormatter)} – ${previewEndZdt.format(timeFormatter)}"
+                        val previewText = if (startZdtDraft.toLocalDate() == previewEndZdt.toLocalDate()) {
+                            "${startZdtDraft.format(dateFormatter)} · ${startZdtDraft.format(timeFormatter)} – ${previewEndZdt.format(timeFormatter)}"
                         } else {
-                            "${previewStartZdt.format(dateFormatter)}, ${previewStartZdt.format(timeFormatter)} – ${previewEndZdt.format(dateFormatter)}, ${previewEndZdt.format(timeFormatter)}"
+                            "${startZdtDraft.format(dateFormatter)}, ${startZdtDraft.format(timeFormatter)} – ${previewEndZdt.format(dateFormatter)}, ${previewEndZdt.format(timeFormatter)}"
                         }
                         Text(
                             text = if (durationValid) {
@@ -952,6 +1019,12 @@ fun RecordScreen(
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (durationValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Text(
+                            text = "Started ${startZdtDraft.format(dateFormatter)} · ${startZdtDraft.format(timeFormatter)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -965,7 +1038,8 @@ fun RecordScreen(
                             peopleDraft,
                             actionDraft,
                             detailDraft,
-                            if (isCompleted) editedTotalMins else null
+                            if (isCompleted) editedTotalMins else null,
+                            startMsDraft
                         )
                         editingActivity = null
                     },

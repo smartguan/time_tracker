@@ -621,7 +621,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         newPeopleInput: String,
         newActionType: String,
         newDetails: String,
-        newDurationMinutes: Long? = null
+        newDurationMinutes: Long? = null,
+        newStartTimestampUtc: Long? = null
     ) {
         val parsedNewPeople = parsePeopleNames(newPeopleInput)
         val action = newActionType.trim()
@@ -644,18 +645,24 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
 
-                val updatedEndMs = if (target.endTimestampUtc != null && newDurationMinutes != null && newDurationMinutes >= 1L) {
-                    target.startTimestampUtc + (newDurationMinutes * 60_000L)
+                val updatedStartMs = newStartTimestampUtc ?: target.startTimestampUtc
+                val updatedEndMs = if (target.endTimestampUtc != null) {
+                    val effectiveDurationMins = (newDurationMinutes ?: target.durationMinutes).coerceAtLeast(1L)
+                    updatedStartMs + (effectiveDurationMins * 60_000L)
                 } else {
-                    target.endTimestampUtc
+                    null
                 }
-                val updatedTrace = if (updatedEndMs != target.endTimestampUtc && updatedEndMs != null) {
+                val timeChanged = updatedStartMs != target.startTimestampUtc || updatedEndMs != target.endTimestampUtc
+                val updatedTrace = if (timeChanged) {
                     runCatching { JSONObject(target.debugTraceJson) }
                         .getOrElse { JSONObject() }
                         .apply {
-                            put("endIso", Instant.ofEpochMilli(updatedEndMs).atZone(ZoneId.systemDefault()).toString())
-                            put("durationMinutes", (updatedEndMs - target.startTimestampUtc) / 60_000L)
-                            put("durationEditedManually", true)
+                            put("startIso", Instant.ofEpochMilli(updatedStartMs).atZone(ZoneId.systemDefault()).toString())
+                            if (updatedEndMs != null) {
+                                put("endIso", Instant.ofEpochMilli(updatedEndMs).atZone(ZoneId.systemDefault()).toString())
+                                put("durationMinutes", (updatedEndMs - updatedStartMs) / 60_000L)
+                            }
+                            put("timeEditedManually", true)
                         }.toString()
                 } else {
                     target.debugTraceJson
@@ -666,6 +673,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                         personIds = resolvedPersons.map { it.id },
                         actionType = action,
                         details = detail,
+                        startTimestampUtc = updatedStartMs,
                         endTimestampUtc = updatedEndMs,
                         debugTraceJson = updatedTrace
                     )
@@ -683,7 +691,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 )
                 val durationSuffix = if (updatedEndMs != null) {
-                    " (${TimeWindowAnalytics.formatDuration((updatedEndMs - target.startTimestampUtc) / 60_000L)})"
+                    " (${TimeWindowAnalytics.formatDuration((updatedEndMs - updatedStartMs) / 60_000L)})"
                 } else ""
                 _recordState.update {
                     it.copy(statusMessage = "Updated: $newPath$durationSuffix", errorMessage = null)
