@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * whenever one or more activities are In Progress, with 1-tap Done and Speak actions.
  */
 object LiveActivityNotificationManager {
-    const val CHANNEL_ID = "live_activity_channel"
+    const val CHANNEL_ID = "live_activity_card_channel"
     private const val NOTIFICATION_ID = 9001
 
     fun ensureChannel(context: Context) {
@@ -33,10 +33,13 @@ object LiveActivityNotificationManager {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Live Active Activity",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Shows your currently running activity and live timer on the lock screen."
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(channel)
         }
