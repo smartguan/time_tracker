@@ -13,8 +13,8 @@ android {
         applicationId = "com.timetracker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "1.0.53-mvp"
+        versionCode = 54
+        versionName = "1.0.54-mvp"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -76,6 +76,9 @@ dependencies {
 
     // On-device Gemini Nano via Android AICore (zero API key, zero cost, offline)
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+
+    // Google Play Services Auth (for Google Drive appDataFolder OAuth)
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

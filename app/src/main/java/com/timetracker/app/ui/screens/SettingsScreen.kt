@@ -71,9 +71,16 @@ fun SettingsScreen(
     aiEngineMode: AiEngineMode,
     geminiApiKey: String,
     appUsageSummary: com.timetracker.app.domain.AppUsageSummary = com.timetracker.app.domain.AppUsageSummary(),
+    backupState: com.timetracker.app.ui.CloudBackupUiState = com.timetracker.app.ui.CloudBackupUiState(),
     onSavePersonProfile: (personId: String?, name: String, relationship: String, profilePicPath: String?, aliasesCsv: String) -> Unit,
     onSelectAiMode: (AiEngineMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onToggleAutoBackup: (Boolean) -> Unit = {},
+    onBackupToDrive: (String) -> Unit = {},
+    onRestoreFromDrive: (String) -> Unit = {},
+    onExportBackupZip: (Uri) -> Unit = {},
+    onImportBackupZip: (Uri) -> Unit = {},
+    onBackupError: (String) -> Unit = {},
     onSeedDemo: () -> Unit,
     onNavigateBack: () -> Unit
 ) {
@@ -134,8 +141,15 @@ fun SettingsScreen(
                     aiEngineMode = aiEngineMode,
                     geminiApiKey = geminiApiKey,
                     usageSummary = appUsageSummary,
+                    backupState = backupState,
                     onSelectAiMode = onSelectAiMode,
                     onSaveApiKey = onSaveApiKey,
+                    onToggleAutoBackup = onToggleAutoBackup,
+                    onBackupToDrive = onBackupToDrive,
+                    onRestoreFromDrive = onRestoreFromDrive,
+                    onExportBackupZip = onExportBackupZip,
+                    onImportBackupZip = onImportBackupZip,
+                    onBackupError = onBackupError,
                     onSeedDemo = {
                         onSeedDemo()
                         onNavigateBack()
@@ -262,13 +276,101 @@ private fun AppSettingsTab(
     aiEngineMode: AiEngineMode,
     geminiApiKey: String,
     usageSummary: com.timetracker.app.domain.AppUsageSummary,
+    backupState: com.timetracker.app.ui.CloudBackupUiState,
     onSelectAiMode: (AiEngineMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onToggleAutoBackup: (Boolean) -> Unit,
+    onBackupToDrive: (String) -> Unit,
+    onRestoreFromDrive: (String) -> Unit,
+    onExportBackupZip: (Uri) -> Unit,
+    onImportBackupZip: (Uri) -> Unit,
+    onBackupError: (String) -> Unit,
     onSeedDemo: () -> Unit
 ) {
     val context = LocalContext.current
     var apiKeyDraft by remember(geminiApiKey) { mutableStateOf(geminiApiKey) }
     var savedBanner by remember { mutableStateOf(false) }
+    var pendingDriveAction by remember { mutableStateOf<String?>(null) } // "BACKUP" or "RESTORE"
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val action = pendingDriveAction
+        pendingDriveAction = null
+        if (activityResult.resultCode == android.app.Activity.RESULT_OK && activityResult.data != null) {
+            runCatching {
+                val authResult = com.google.android.gms.auth.api.identity.Identity
+                    .getAuthorizationClient(context)
+                    .getAuthorizationResultFromIntent(activityResult.data)
+                val token = authResult.accessToken
+                if (token.isNullOrBlank()) {
+                    onBackupError("Google Drive authorization returned no access token.")
+                } else if (action == "BACKUP") {
+                    onBackupToDrive(token)
+                } else if (action == "RESTORE") {
+                    onRestoreFromDrive(token)
+                }
+            }.onFailure { ex ->
+                onBackupError(ex.message ?: "Google Drive authorization failed.")
+            }
+        } else {
+            onBackupError("Google Drive sign-in was cancelled.")
+        }
+    }
+
+    fun launchDriveAuthorized(action: String) {
+        val request = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+            .setRequestedScopes(
+                listOf(
+                    com.google.android.gms.common.api.Scope(
+                        com.timetracker.app.data.backup.GoogleDriveBackupClient.DRIVE_APPDATA_SCOPE
+                    )
+                )
+            )
+            .build()
+        com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(context)
+            .authorize(request)
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    val pendingIntent = result.pendingIntent
+                    if (pendingIntent != null) {
+                        pendingDriveAction = action
+                        val senderReq = androidx.activity.result.IntentSenderRequest
+                            .Builder(pendingIntent.intentSender)
+                            .build()
+                        driveAuthLauncher.launch(senderReq)
+                    } else {
+                        onBackupError("Unable to open Google Drive consent prompt.")
+                    }
+                } else {
+                    val token = result.accessToken
+                    if (token.isNullOrBlank()) {
+                        onBackupError("No Google Drive access token received.")
+                    } else if (action == "BACKUP") {
+                        onBackupToDrive(token)
+                    } else {
+                        onRestoreFromDrive(token)
+                    }
+                }
+            }
+            .addOnFailureListener { ex ->
+                onBackupError(
+                    "Google Drive OAuth not configured for this build yet (${ex.message?.take(80) ?: "error"}). Use Export/Import ZIP below to save directly to Drive!"
+                )
+            }
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) onExportBackupZip(uri)
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportBackupZip(uri)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -414,6 +516,106 @@ private fun AppSettingsTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Cloud Backup (Google Drive private appDataFolder + Portable ZIP)
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Cloud Backup (Google Drive)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val lastBackupText = if (backupState.lastBackupEpochMs > 0L) {
+                        val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.getDefault())
+                        val ts = java.time.Instant.ofEpochMilli(backupState.lastBackupEpochMs)
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .format(fmt)
+                        val size = com.timetracker.app.domain.StorageUsageInspector.formatBytes(backupState.lastBackupSizeBytes)
+                        "Last backup: $ts ($size) · Private to your Google Drive"
+                    } else {
+                        "Back up your People, activities, metrics & avatars privately to your own Google Drive."
+                    }
+                    Text(
+                        text = lastBackupText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto-Backup to Google Drive",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = backupState.isAutoBackupEnabled,
+                            onCheckedChange = onToggleAutoBackup,
+                            enabled = !backupState.isBusy
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { launchDriveAuthorized("BACKUP") },
+                            enabled = !backupState.isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (backupState.isBusy) "Working…" else "Back Up to Drive")
+                        }
+                        OutlinedButton(
+                            onClick = { launchDriveAuthorized("RESTORE") },
+                            enabled = !backupState.isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Restore Drive")
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { exportZipLauncher.launch("attention_tracker_backup.zip") },
+                            enabled = !backupState.isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export ZIP")
+                        }
+                        OutlinedButton(
+                            onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                            enabled = !backupState.isBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Import ZIP")
+                        }
+                    }
+
+                    if (backupState.statusMessage != null) {
+                        Text(
+                            text = backupState.statusMessage,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (backupState.errorMessage != null) {
+                        Text(
+                            text = backupState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }

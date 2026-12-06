@@ -106,6 +106,7 @@ private fun TimeTrackerRoot(
     val aiEngineMode by vm.aiEngineMode.collectAsState()
     val voiceLanguage by vm.voiceLanguage.collectAsState()
     val appUsageSummary by vm.appUsageSummary.collectAsState()
+    val backupState by vm.backupState.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -170,9 +171,16 @@ private fun TimeTrackerRoot(
             aiEngineMode = aiEngineMode,
             geminiApiKey = geminiApiKey,
             appUsageSummary = appUsageSummary,
+            backupState = backupState,
             onSavePersonProfile = vm::savePersonProfile,
             onSelectAiMode = vm::setAiEngineMode,
             onSaveApiKey = vm::saveGeminiApiKey,
+            onToggleAutoBackup = vm::setAutoBackupEnabled,
+            onBackupToDrive = vm::backupToGoogleDrive,
+            onRestoreFromDrive = vm::restoreFromGoogleDrive,
+            onExportBackupZip = vm::exportBackupToUri,
+            onImportBackupZip = vm::importBackupFromUri,
+            onBackupError = vm::reportBackupError,
             onSeedDemo = vm::seedDemoDay,
             onNavigateBack = { showSettings = false }
         )

@@ -486,4 +486,52 @@ class TimeTrackerDomainTest {
         }
         assertEquals(100L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Playing", "Minecraft", afternoon, history, testZone))
     }
+
+    @Test
+    fun backupArchiveManager_roundTripsNoSqlStoreAndAvatarsAndReloadsDisk() = runTest {
+        val sourceRoot = Files.createTempDirectory("attention_backup_src").toFile()
+        val destRoot = Files.createTempDirectory("attention_backup_dst").toFile()
+        try {
+            val srcStore = JsonFileAttentionStore(sourceRoot.resolve("nosql"))
+            srcStore.upsertPerson(PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self"))
+            srcStore.upsertPerson(PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son"))
+            srcStore.upsertActivity(
+                AttentionActivityDocument(
+                    id = "a-backup-1",
+                    personIds = listOf("p-bobby"),
+                    actionType = "Reading",
+                    details = "Bedtime story",
+                    originalUtterance = "Reading bedtime story to Bobby",
+                    startTimestampUtc = fixedNow.minusMinutes(25).toInstant().toEpochMilli(),
+                    endTimestampUtc = fixedNow.toInstant().toEpochMilli(),
+                    zoneId = testZone.id
+                )
+            )
+            val srcAvatar = sourceRoot.resolve("avatars").apply { mkdirs() }.resolve("p-self.jpg")
+            srcAvatar.writeBytes(byteArrayOf(10, 20, 30, 40, 50))
+
+            // Pack ZIP archive
+            val zipBytes = com.timetracker.app.data.backup.BackupArchiveManager.createBackupZipBytes(sourceRoot)
+            assertTrue(zipBytes.isNotEmpty())
+
+            // Prepare an existing destination store with different initial data, then restore & hot-reload
+            val dstStore = JsonFileAttentionStore(destRoot.resolve("nosql"))
+            assertTrue(dstStore.getPersons().isEmpty())
+
+            val restored = com.timetracker.app.data.backup.BackupArchiveManager.restoreBackupZipBytes(destRoot, zipBytes)
+            assertTrue(restored.restoredFilesCount >= 3)
+            assertTrue(restored.totalBytes > 0L)
+
+            dstStore.reloadFromDisk()
+            assertEquals(2, dstStore.getPersons().size)
+            assertEquals(1, dstStore.getActivities().size)
+            assertEquals("Bedtime story", dstStore.getActivities().first().details)
+            val dstAvatar = destRoot.resolve("avatars/p-self.jpg")
+            assertTrue(dstAvatar.exists())
+            assertEquals(5, dstAvatar.readBytes().size)
+        } finally {
+            sourceRoot.deleteRecursively()
+            destRoot.deleteRecursively()
+        }
+    }
 }

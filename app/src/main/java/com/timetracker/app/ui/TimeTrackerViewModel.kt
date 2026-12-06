@@ -78,6 +78,15 @@ data class RecommendUiState(
     val aiError: String? = null
 )
 
+data class CloudBackupUiState(
+    val isAutoBackupEnabled: Boolean = false,
+    val isBusy: Boolean = false,
+    val lastBackupEpochMs: Long = 0L,
+    val lastBackupSizeBytes: Long = 0L,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimeTrackerViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as TimeTrackerApp
@@ -146,6 +155,16 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _geminiApiKey = MutableStateFlow(prefs.getString("gemini_api_key", "") ?: "")
     val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
+
+    private val driveBackupClient = com.timetracker.app.data.backup.GoogleDriveBackupClient()
+    private val _backupState = MutableStateFlow(
+        CloudBackupUiState(
+            isAutoBackupEnabled = prefs.getBoolean("drive_auto_backup", false),
+            lastBackupEpochMs = prefs.getLong("drive_last_backup_ms", 0L),
+            lastBackupSizeBytes = prefs.getLong("drive_last_backup_bytes", 0L)
+        )
+    )
+    val backupState: StateFlow<CloudBackupUiState> = _backupState.asStateFlow()
 
     private val _aiRecommendations = MutableStateFlow<Triple<List<RecommendationItem>, Boolean, String?>>(
         Triple(emptyList(), false, null)
@@ -486,6 +505,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, target.id)
         com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
         com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
+        triggerAutoBackupIfEnabled()
         interp.callMetrics?.let { m ->
             val existing = store.getActivityMetricByActivityId(target.id)
             val updatedMetric = (existing ?: com.timetracker.app.data.local.ActivityMetricDocument(
@@ -534,6 +554,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, activityId)
                 com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
                 com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
+                triggerAutoBackupIfEnabled()
                 logger.info("Record", "Completed active activity via End button", mapOf("activityId" to activityId, "minutes" to mins))
                 _recordState.update {
                     it.copy(statusMessage = "Completed activity (${TimeWindowAnalytics.formatDuration(mins)})", errorMessage = null)
@@ -901,11 +922,186 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- App Settings ---
+    // --- App Settings & Cloud Backup (Google Drive + Portable ZIP) ---
     fun saveGeminiApiKey(key: String) {
         prefs.edit().putString("gemini_api_key", key.trim()).apply()
         _geminiApiKey.value = key.trim()
         logger.info("Settings", "Updated Gemini API key", mapOf("configured" to key.isNotBlank()))
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("drive_auto_backup", enabled).apply()
+        _backupState.update { it.copy(isAutoBackupEnabled = enabled, errorMessage = null) }
+    }
+
+    fun reportBackupError(message: String) {
+        _backupState.update { it.copy(isBusy = false, statusMessage = null, errorMessage = message) }
+    }
+
+    fun backupToGoogleDrive(accessToken: String) {
+        viewModelScope.launch {
+            _backupState.update { it.copy(isBusy = true, statusMessage = "Uploading backup to Google Drive…", errorMessage = null) }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val zipBytes = com.timetracker.app.data.backup.BackupArchiveManager.createBackupZipBytes(app.filesDir)
+                    driveBackupClient.uploadBackup(accessToken, zipBytes).getOrThrow()
+                }
+            }
+            result.fold(
+                onSuccess = { meta ->
+                    val nowMs = System.currentTimeMillis()
+                    prefs.edit()
+                        .putLong("drive_last_backup_ms", nowMs)
+                        .putLong("drive_last_backup_bytes", meta.sizeBytes)
+                        .apply()
+                    logger.info("Backup", "Uploaded backup to Google Drive appDataFolder", mapOf("bytes" to meta.sizeBytes))
+                    _backupState.update {
+                        it.copy(
+                            isBusy = false,
+                            lastBackupEpochMs = nowMs,
+                            lastBackupSizeBytes = meta.sizeBytes,
+                            statusMessage = "Backed up to Google Drive (${com.timetracker.app.domain.StorageUsageInspector.formatBytes(meta.sizeBytes)}).",
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { ex ->
+                    logger.error("Backup", "Google Drive upload failed", ex)
+                    _backupState.update {
+                        it.copy(isBusy = false, statusMessage = null, errorMessage = ex.message ?: "Google Drive backup failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun restoreFromGoogleDrive(accessToken: String) {
+        viewModelScope.launch {
+            _backupState.update { it.copy(isBusy = true, statusMessage = "Downloading backup from Google Drive…", errorMessage = null) }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val zipBytes = driveBackupClient.downloadLatestBackup(accessToken).getOrThrow()
+                    val restored = com.timetracker.app.data.backup.BackupArchiveManager.restoreBackupZipBytes(app.filesDir, zipBytes)
+                    store.reloadFromDisk()
+                    restored
+                }
+            }
+            result.fold(
+                onSuccess = { restored ->
+                    com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
+                    com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
+                    logger.info("Backup", "Restored backup from Google Drive", mapOf("files" to restored.restoredFilesCount))
+                    _backupState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Restored ${restored.restoredFilesCount} files from Google Drive.",
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { ex ->
+                    logger.error("Backup", "Google Drive restore failed", ex)
+                    _backupState.update {
+                        it.copy(isBusy = false, statusMessage = null, errorMessage = ex.message ?: "Google Drive restore failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun exportBackupToUri(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _backupState.update { it.copy(isBusy = true, statusMessage = "Exporting backup archive…", errorMessage = null) }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val zipBytes = com.timetracker.app.data.backup.BackupArchiveManager.createBackupZipBytes(app.filesDir)
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(zipBytes)
+                        out.flush()
+                    } ?: throw IllegalStateException("Could not open destination file.")
+                    zipBytes.size.toLong()
+                }
+            }
+            result.fold(
+                onSuccess = { size ->
+                    val nowMs = System.currentTimeMillis()
+                    prefs.edit()
+                        .putLong("drive_last_backup_ms", nowMs)
+                        .putLong("drive_last_backup_bytes", size)
+                        .apply()
+                    _backupState.update {
+                        it.copy(
+                            isBusy = false,
+                            lastBackupEpochMs = nowMs,
+                            lastBackupSizeBytes = size,
+                            statusMessage = "Exported backup (${com.timetracker.app.domain.StorageUsageInspector.formatBytes(size)}).",
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { ex ->
+                    _backupState.update {
+                        it.copy(isBusy = false, statusMessage = null, errorMessage = ex.message ?: "Export failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun importBackupFromUri(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _backupState.update { it.copy(isBusy = true, statusMessage = "Restoring from backup file…", errorMessage = null) }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val zipBytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Could not read selected backup file.")
+                    val restored = com.timetracker.app.data.backup.BackupArchiveManager.restoreBackupZipBytes(app.filesDir, zipBytes)
+                    store.reloadFromDisk()
+                    restored
+                }
+            }
+            result.fold(
+                onSuccess = { restored ->
+                    com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
+                    com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
+                    _backupState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Restored ${restored.restoredFilesCount} files from backup archive.",
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { ex ->
+                    _backupState.update {
+                        it.copy(isBusy = false, statusMessage = null, errorMessage = ex.message ?: "Restore failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Silently uploads a Google Drive backup if Auto-Backup is enabled and >= 15 minutes
+     * have elapsed since the previous backup (never interrupts the user with UI dialogs).
+     */
+    fun triggerAutoBackupIfEnabled() {
+        val state = _backupState.value
+        if (!state.isAutoBackupEnabled || state.isBusy) return
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - state.lastBackupEpochMs < 15 * 60_000L) return
+
+        val authRequest = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(com.google.android.gms.common.api.Scope(com.timetracker.app.data.backup.GoogleDriveBackupClient.DRIVE_APPDATA_SCOPE)))
+            .build()
+        com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(app)
+            .authorize(authRequest)
+            .addOnSuccessListener { authResult ->
+                val token = authResult.accessToken
+                if (!authResult.hasResolution() && !token.isNullOrBlank()) {
+                    backupToGoogleDrive(token)
+                }
+            }
     }
 
     fun seedDemoDay() {

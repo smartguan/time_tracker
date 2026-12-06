@@ -55,6 +55,9 @@ interface AttentionStore {
     suspend fun insertLog(log: AppLogEntity)
     fun observeLogs(level: String = "ALL", query: String = "", limit: Int = 200): Flow<List<AppLogEntity>>
     suspend fun clearLogs()
+
+    // --- Backup / Restore ---
+    suspend fun reloadFromDisk()
 }
 
 /**
@@ -260,6 +263,17 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
             writeAtomic(logsFile, JSONArray())
         }
     }
+
+    override suspend fun reloadFromDisk() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            personsFlow.value = loadPersonsSync()
+            activitiesFlow.value = loadActivitiesSync()
+            activityMetricsFlow.value = loadActivityMetricsSync()
+            recommendationMetricsFlow.value = loadRecommendationMetricsSync()
+            batteryMetricsFlow.value = loadBatteryMetricsSync()
+            logsFlow.value = loadLogsSync()
+        }
+    }
 }
 
 /**
@@ -338,4 +352,5 @@ class InMemoryAttentionStore : AttentionStore {
     override suspend fun clearLogs() {
         logsFlow.value = emptyList()
     }
+    override suspend fun reloadFromDisk() = Unit
 }
