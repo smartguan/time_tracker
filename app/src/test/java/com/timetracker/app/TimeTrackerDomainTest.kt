@@ -459,4 +459,31 @@ class TimeTrackerDomainTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun forgottenTimerManager_computesSmartCategoryAndHistoricalThresholds() {
+        val afternoon = fixedNow.withHour(14).withMinute(0).toInstant().toEpochMilli()
+        val bedtime = fixedNow.withHour(22).withMinute(30).toInstant().toEpochMilli()
+
+        // Default category thresholds
+        assertEquals(30L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Brushing", "Teeth", afternoon, emptyList(), testZone))
+        assertEquals(90L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Driving", "Pick up family", afternoon, emptyList(), testZone))
+        assertEquals(120L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Work", "Deep focus", afternoon, emptyList(), testZone))
+        assertEquals(180L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Sleeping", "Nap", afternoon, emptyList(), testZone))
+        assertEquals(600L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Sleeping", "Night sleep", bedtime, emptyList(), testZone))
+
+        // Historical median adaptation: 2x median of [40m, 50m, 60m] -> median 50m -> 100m
+        val history = listOf(40L, 50L, 60L).mapIndexed { idx, mins ->
+            AttentionActivityDocument(
+                id = "h-$idx",
+                personIds = listOf("p-self"),
+                actionType = "Playing",
+                details = "Minecraft",
+                originalUtterance = "playing",
+                startTimestampUtc = afternoon,
+                endTimestampUtc = afternoon + mins * 60_000L
+            )
+        }
+        assertEquals(100L, com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes("Playing", "Minecraft", afternoon, history, testZone))
+    }
 }

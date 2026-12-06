@@ -27,6 +27,7 @@ class TimeTrackerApp : Application() {
         semanticEngine = LlmSemanticEngine(store, com.timetracker.app.domain.HybridLlmTransport(logger), logger)
         recommendationEngine = RecommendationEngine(logger)
         batteryUsageTracker = com.timetracker.app.domain.BatteryUsageTracker(this, store)
+        com.timetracker.app.notifications.ForgottenTimerManager.ensureChannel(this)
         logger.info("App", "Application started (NoSQL JSON store)", mapOf("version" to BuildConfig.VERSION_NAME))
     }
 }

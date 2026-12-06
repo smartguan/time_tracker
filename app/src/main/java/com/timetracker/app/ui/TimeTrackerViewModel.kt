@@ -393,6 +393,15 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             debugTraceJson = traceJson
         )
         store.upsertActivity(activity)
+        val thresholdMins = com.timetracker.app.notifications.ForgottenTimerManager.computeThresholdMinutes(
+            actionType = activity.actionType,
+            details = activity.details,
+            startTimestampUtc = activity.startTimestampUtc,
+            historicalCompleted = store.getActivities(),
+            zoneId = zone
+        )
+        com.timetracker.app.notifications.ForgottenTimerManager.scheduleReminder(app, activity.id, thresholdMins)
+        com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
         interp.callMetrics?.let { m ->
             store.upsertActivityMetric(
                 com.timetracker.app.data.local.ActivityMetricDocument(
@@ -409,7 +418,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 )
             )
         }
-        logger.info("Record", "Started active attention activity", mapOf("id" to activity.id, "path" to displayPath))
+        logger.info("Record", "Started active attention activity", mapOf("id" to activity.id, "path" to displayPath, "remindMin" to thresholdMins))
         _recordState.update {
             it.copy(
                 isProcessingLlm = false,
@@ -473,6 +482,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 debugTraceJson = updatedTrace
             )
         )
+        com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, target.id)
+        com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
         interp.callMetrics?.let { m ->
             val existing = store.getActivityMetricByActivityId(target.id)
             val updatedMetric = (existing ?: com.timetracker.app.data.local.ActivityMetricDocument(
@@ -518,6 +529,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                         put("durationMinutes", mins)
                     }.toString()
                 store.upsertActivity(target.copy(endTimestampUtc = endMs, debugTraceJson = updatedTrace))
+                com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, activityId)
+                com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
                 logger.info("Record", "Completed active activity via End button", mapOf("activityId" to activityId, "minutes" to mins))
                 _recordState.update {
                     it.copy(statusMessage = "Completed activity (${TimeWindowAnalytics.formatDuration(mins)})", errorMessage = null)
@@ -610,6 +623,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
     fun deleteActivity(activityId: String) {
         viewModelScope.launch {
             store.deleteActivity(activityId)
+            com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, activityId)
+            com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
             app.semanticEngine.pruneUnreferencedPersons()
             logger.info("Record", "Deleted activity", mapOf("activityId" to activityId))
         }

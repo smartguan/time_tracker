@@ -47,13 +47,29 @@ import com.timetracker.app.ui.theme.TimeTrackerTheme
 import com.timetracker.app.voice.VoiceCaptureManager
 
 class MainActivity : ComponentActivity() {
+    private val autoVoiceRequestCounter = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeAutoVoiceIntent(intent)
         setContent {
             TimeTrackerTheme {
-                TimeTrackerRoot()
+                TimeTrackerRoot(autoVoiceTrigger = autoVoiceRequestCounter.intValue)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeAutoVoiceIntent(intent)
+    }
+
+    private fun consumeAutoVoiceIntent(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_START_VOICE, false) == true) {
+            intent.removeExtra(EXTRA_AUTO_START_VOICE)
+            autoVoiceRequestCounter.intValue += 1
         }
     }
 
@@ -66,11 +82,18 @@ class MainActivity : ComponentActivity() {
         (application as? TimeTrackerApp)?.batteryUsageTracker?.onForegroundEnd()
         super.onPause()
     }
+
+    companion object {
+        const val EXTRA_AUTO_START_VOICE = "extra_auto_start_voice"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
+private fun TimeTrackerRoot(
+    autoVoiceTrigger: Int = 0,
+    vm: TimeTrackerViewModel = viewModel()
+) {
     val context = LocalContext.current
     val hasCompletedOnboarding by vm.hasCompletedOnboarding.collectAsState()
     val recordState by vm.recordState.collectAsState()
@@ -105,6 +128,26 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
     androidx.compose.runtime.LaunchedEffect(showSettings) {
         if (showSettings) {
             (context.applicationContext as? TimeTrackerApp)?.batteryUsageTracker?.checkpointNow()
+        }
+    }
+
+    // Request POST_NOTIFICATIONS gracefully on Android 13+ when an activity is in progress
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* user choice respected */ }
+    var askedNotificationPermission by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(activeActivities.isNotEmpty(), hasCompletedOnboarding) {
+        if (hasCompletedOnboarding && activeActivities.isNotEmpty() && !askedNotificationPermission &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                askedNotificationPermission = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -157,6 +200,23 @@ private fun TimeTrackerRoot(vm: TimeTrackerViewModel = viewModel()) {
             startVoiceCapture()
         } else {
             vm.logger.warn("Permission", "RECORD_AUDIO denied by user")
+        }
+    }
+
+    // Trigger voice capture immediately when launched from Home Screen Widget's Mic button
+    androidx.compose.runtime.LaunchedEffect(autoVoiceTrigger) {
+        if (autoVoiceTrigger > 0) {
+            showSettings = false
+            selectedTab = 0
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                startVoiceCapture()
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
