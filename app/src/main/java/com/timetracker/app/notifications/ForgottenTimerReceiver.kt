@@ -134,6 +134,7 @@ class ForgottenTimerReceiver : BroadcastReceiver() {
             app.logger.info("Notification", "Completed activity from forgotten-timer notification", mapOf("activityId" to activityId, "offsetBackMin" to offsetBackMinutes))
         }
         ForgottenTimerManager.cancelReminder(context, activityId)
+        LiveActivityNotificationManager.syncNow(context, app)
         AttentionWidgetProvider.requestUpdate(context)
     }
 }

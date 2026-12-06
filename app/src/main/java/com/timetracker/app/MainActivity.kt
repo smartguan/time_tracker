@@ -134,7 +134,11 @@ private fun TimeTrackerRoot(
     // Request POST_NOTIFICATIONS gracefully on Android 13+ when an activity is in progress
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* user choice respected */ }
+    ) { granted ->
+        if (granted) {
+            com.timetracker.app.notifications.LiveActivityNotificationManager.sync(context)
+        }
+    }
     var askedNotificationPermission by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(activeActivities.isNotEmpty(), hasCompletedOnboarding) {
         if (hasCompletedOnboarding && activeActivities.isNotEmpty() && !askedNotificationPermission &&

@@ -28,6 +28,8 @@ class TimeTrackerApp : Application() {
         recommendationEngine = RecommendationEngine(logger)
         batteryUsageTracker = com.timetracker.app.domain.BatteryUsageTracker(this, store)
         com.timetracker.app.notifications.ForgottenTimerManager.ensureChannel(this)
+        com.timetracker.app.notifications.LiveActivityNotificationManager.ensureChannel(this)
+        com.timetracker.app.notifications.LiveActivityNotificationManager.sync(this)
         logger.info("App", "Application started (NoSQL JSON store)", mapOf("version" to BuildConfig.VERSION_NAME))
     }
 }

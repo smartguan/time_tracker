@@ -401,6 +401,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             zoneId = zone
         )
         com.timetracker.app.notifications.ForgottenTimerManager.scheduleReminder(app, activity.id, thresholdMins)
+        com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
         com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
         interp.callMetrics?.let { m ->
             store.upsertActivityMetric(
@@ -483,6 +484,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             )
         )
         com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, target.id)
+        com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
         com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
         interp.callMetrics?.let { m ->
             val existing = store.getActivityMetricByActivityId(target.id)
@@ -530,6 +532,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     }.toString()
                 store.upsertActivity(target.copy(endTimestampUtc = endMs, debugTraceJson = updatedTrace))
                 com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, activityId)
+                com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
                 com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
                 logger.info("Record", "Completed active activity via End button", mapOf("activityId" to activityId, "minutes" to mins))
                 _recordState.update {
@@ -624,6 +627,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             store.deleteActivity(activityId)
             com.timetracker.app.notifications.ForgottenTimerManager.cancelReminder(app, activityId)
+            com.timetracker.app.notifications.LiveActivityNotificationManager.sync(app)
             com.timetracker.app.widget.AttentionWidgetProvider.requestUpdate(app)
             app.semanticEngine.pruneUnreferencedPersons()
             logger.info("Record", "Deleted activity", mapOf("activityId" to activityId))
