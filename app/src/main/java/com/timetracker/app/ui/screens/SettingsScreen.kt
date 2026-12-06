@@ -27,14 +27,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -536,69 +545,122 @@ private fun AppSettingsTab(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    val lastBackupText = if (backupState.lastBackupEpochMs > 0L) {
+
+                    // Clear backup status banner
+                    val hasBackup = backupState.lastBackupEpochMs > 0L
+                    val statusHeadline = if (hasBackup) {
                         val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.getDefault())
                         val ts = java.time.Instant.ofEpochMilli(backupState.lastBackupEpochMs)
                             .atZone(java.time.ZoneId.systemDefault())
                             .format(fmt)
                         val size = com.timetracker.app.domain.StorageUsageInspector.formatBytes(backupState.lastBackupSizeBytes)
-                        "Last backup: $ts ($size) · Private to your Google Drive"
+                        "Last backed up $ts · $size"
                     } else {
-                        "Back up your People, activities, metrics & avatars privately to your own Google Drive."
+                        "Not backed up to Google Drive yet"
                     }
-                    Text(
-                        text = lastBackupText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasBackup) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hasBackup) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                                contentDescription = null,
+                                tint = if (hasBackup) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = statusHeadline,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasBackup) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Stored privately in your own Google Drive app folder.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Auto-Backup to Google Drive",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Auto-Backup to Google Drive",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Automatically syncs after completed activities",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         androidx.compose.material3.Switch(
                             checked = backupState.isAutoBackupEnabled,
-                            onCheckedChange = onToggleAutoBackup,
+                            onCheckedChange = { enabled ->
+                                onToggleAutoBackup(enabled)
+                                if (enabled && backupState.lastBackupEpochMs == 0L) {
+                                    launchDriveAuthorized("BACKUP")
+                                }
+                            },
                             enabled = !backupState.isBusy
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Primary Google Drive actions (rectangular rounded buttons with icons so they don't look like selectable chips)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { launchDriveAuthorized("BACKUP") },
                             enabled = !backupState.isBusy,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (backupState.isBusy) "Working…" else "Back Up to Drive")
+                            if (backupState.isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.CloudUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (backupState.isBusy) "Syncing with Google Drive…" else "Back Up to Google Drive Now")
                         }
+
                         OutlinedButton(
                             onClick = { launchDriveAuthorized("RESTORE") },
                             enabled = !backupState.isBusy,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Restore Drive")
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { exportZipLauncher.launch("attention_tracker_backup.zip") },
-                            enabled = !backupState.isBusy,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Export ZIP")
-                        }
-                        OutlinedButton(
-                            onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
-                            enabled = !backupState.isBusy,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Import ZIP")
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Restore from Google Drive")
                         }
                     }
 
@@ -615,6 +677,45 @@ private fun AppSettingsTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    Text(
+                        text = "Manual File Backup",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { exportZipLauncher.launch("attention_tracker_backup.zip") },
+                            enabled = !backupState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Export .zip")
+                        }
+                        FilledTonalButton(
+                            onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                            enabled = !backupState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Import .zip")
+                        }
                     }
                 }
             }
