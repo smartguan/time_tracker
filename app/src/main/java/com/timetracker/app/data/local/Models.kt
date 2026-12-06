@@ -285,3 +285,63 @@ data class BatteryUsageSampleDocument(
         )
     }
 }
+
+enum class GoalCadence(val label: String, val unitSuffix: String) {
+    DAILY("Daily", "/day"),
+    WEEKLY("Weekly", "/week")
+}
+
+enum class GoalDirection(val label: String, val shortLabel: String) {
+    AT_LEAST("At least", "≥"),
+    AT_MOST("At most", "≤")
+}
+
+/**
+ * NoSQL JSON document for an Attention Goal in `attention_goals.json`.
+ * Supports minimum targets ("At least X") and maximum limits ("At most X"),
+ * scoped to a specific Person (or all people) and optional Action/keyword filter,
+ * evaluated Daily or Weekly with streak tracking.
+ */
+data class AttentionGoalDocument(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "",
+    val personId: String? = null,
+    val actionFilter: String = "",
+    val direction: String = GoalDirection.AT_LEAST.name,
+    val targetMinutes: Long = 60L,
+    val cadence: String = GoalCadence.DAILY.name,
+    val isEnabled: Boolean = true,
+    val createdAtUtc: Long = System.currentTimeMillis()
+) {
+    val goalDirection: GoalDirection
+        get() = runCatching { GoalDirection.valueOf(direction) }.getOrDefault(GoalDirection.AT_LEAST)
+
+    val goalCadence: GoalCadence
+        get() = runCatching { GoalCadence.valueOf(cadence) }.getOrDefault(GoalCadence.DAILY)
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("personId", personId ?: JSONObject.NULL)
+        put("actionFilter", actionFilter)
+        put("direction", direction)
+        put("targetMinutes", targetMinutes)
+        put("cadence", cadence)
+        put("isEnabled", isEnabled)
+        put("createdAtUtc", createdAtUtc)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): AttentionGoalDocument = AttentionGoalDocument(
+            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+            title = obj.optString("title", ""),
+            personId = if (obj.isNull("personId")) null else obj.optString("personId").takeIf { it.isNotBlank() },
+            actionFilter = obj.optString("actionFilter", ""),
+            direction = obj.optString("direction", GoalDirection.AT_LEAST.name),
+            targetMinutes = obj.optLong("targetMinutes", 60L).coerceAtLeast(1L),
+            cadence = obj.optString("cadence", GoalCadence.DAILY.name),
+            isEnabled = obj.optBoolean("isEnabled", true),
+            createdAtUtc = obj.optLong("createdAtUtc", System.currentTimeMillis())
+        )
+    }
+}

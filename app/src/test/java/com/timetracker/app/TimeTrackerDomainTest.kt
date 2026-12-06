@@ -534,4 +534,122 @@ class TimeTrackerDomainTest {
             destRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun goalEvaluator_tracksDailyWeeklyMinMaxGoalsStreaksAndPersistence() = runTest {
+        val bobby = PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son")
+        val self = PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self")
+        val nowMs = fixedNow.toInstant().toEpochMilli()
+
+        // 3 consecutive days of 60m with Bobby (today, yesterday, 2 days ago) + 120m Work today (over 90m cap)
+        val activities = listOf(
+            AttentionActivityDocument(
+                id = "g-1",
+                personIds = listOf(bobby.id),
+                actionType = "Playing",
+                details = "Lego",
+                originalUtterance = "playing lego with Bobby",
+                startTimestampUtc = fixedNow.minusHours(2).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.minusHours(1).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            ),
+            AttentionActivityDocument(
+                id = "g-2",
+                personIds = listOf(bobby.id),
+                actionType = "Reading",
+                details = "Storybook",
+                originalUtterance = "reading with Bobby",
+                startTimestampUtc = fixedNow.minusDays(1).minusHours(2).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.minusDays(1).minusHours(1).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            ),
+            AttentionActivityDocument(
+                id = "g-3",
+                personIds = listOf(bobby.id),
+                actionType = "Playing",
+                details = "Park",
+                originalUtterance = "park with Bobby",
+                startTimestampUtc = fixedNow.minusDays(2).minusHours(2).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.minusDays(2).minusHours(1).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            ),
+            AttentionActivityDocument(
+                id = "g-work-today",
+                personIds = listOf(self.id),
+                actionType = "Work",
+                details = "Deep focus",
+                originalUtterance = "working",
+                startTimestampUtc = fixedNow.minusHours(5).toInstant().toEpochMilli(),
+                endTimestampUtc = fixedNow.minusHours(3).toInstant().toEpochMilli(),
+                zoneId = testZone.id
+            )
+        )
+
+        val dailyBobbyGoal = com.timetracker.app.data.local.AttentionGoalDocument(
+            id = "goal-bobby-daily",
+            personId = bobby.id,
+            direction = com.timetracker.app.data.local.GoalDirection.AT_LEAST.name,
+            cadence = com.timetracker.app.data.local.GoalCadence.DAILY.name,
+            targetMinutes = 60L
+        )
+        val workCapGoal = com.timetracker.app.data.local.AttentionGoalDocument(
+            id = "goal-work-cap",
+            personId = self.id,
+            actionFilter = "Work",
+            direction = com.timetracker.app.data.local.GoalDirection.AT_MOST.name,
+            cadence = com.timetracker.app.data.local.GoalCadence.DAILY.name,
+            targetMinutes = 90L
+        )
+        val weeklyPlayingGoal = com.timetracker.app.data.local.AttentionGoalDocument(
+            id = "goal-bobby-playing-week",
+            personId = bobby.id,
+            actionFilter = "Playing",
+            direction = com.timetracker.app.data.local.GoalDirection.AT_LEAST.name,
+            cadence = com.timetracker.app.data.local.GoalCadence.WEEKLY.name,
+            targetMinutes = 120L
+        )
+
+        val evals = com.timetracker.app.domain.GoalEvaluator.evaluateAll(
+            goals = listOf(dailyBobbyGoal, workCapGoal, weeklyPlayingGoal),
+            activities = activities,
+            persons = listOf(bobby, self),
+            nowMs = nowMs,
+            zoneId = testZone
+        )
+
+        val bobbyEval = evals.first { it.goal.id == "goal-bobby-daily" }
+        assertEquals(60L, bobbyEval.currentMinutes)
+        assertEquals(com.timetracker.app.domain.GoalStatus.MET, bobbyEval.status)
+        assertEquals(3, bobbyEval.streakCount)
+        assertEquals(7, bobbyEval.recentHistory.size)
+
+        val workEval = evals.first { it.goal.id == "goal-work-cap" }
+        assertEquals(120L, workEval.currentMinutes)
+        assertEquals(com.timetracker.app.domain.GoalStatus.OVER_LIMIT, workEval.status)
+        assertEquals(0, workEval.streakCount)
+
+        val weeklyEval = evals.first { it.goal.id == "goal-bobby-playing-week" }
+        assertEquals(120L, weeklyEval.currentMinutes) // Today 60m Playing + 2 days ago 60m Playing (same Mon-Sun week)
+        assertEquals(com.timetracker.app.domain.GoalStatus.MET, weeklyEval.status)
+        assertEquals(4, weeklyEval.recentHistory.size)
+
+        // Verify JSON persistence & reloadFromDisk
+        val tempDir = Files.createTempDirectory("attention_goals_test").toFile()
+        try {
+            val store1 = JsonFileAttentionStore(tempDir)
+            store1.upsertGoal(dailyBobbyGoal)
+            store1.upsertGoal(workCapGoal)
+            assertEquals(2, store1.getGoals().size)
+
+            val store2 = JsonFileAttentionStore(tempDir)
+            assertEquals(2, store2.getGoals().size)
+            store2.deleteGoal(workCapGoal.id)
+            assertEquals(1, store2.getGoals().size)
+
+            store1.reloadFromDisk()
+            assertEquals(1, store1.getGoals().size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -49,6 +49,7 @@ object StorageUsageInspector {
         // DB Tables
         addJsonTable("People", "persons.json", "DB Table")
         addJsonTable("Attention Activities", "attention_activities.json", "DB Table")
+        addJsonTable("Attention Goals", "attention_goals.json", "DB Table")
         addJsonTable("Activity Metrics", "activity_metrics.json", "DB Table")
         addJsonTable("Recommendation Metrics", "recommendation_metrics.json", "DB Table")
         addJsonTable("Battery Metrics", "battery_metrics.json", "DB Table")

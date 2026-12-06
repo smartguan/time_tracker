@@ -7,9 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.timetracker.app.TimeTrackerApp
 import com.timetracker.app.data.local.AppLogEntity
 import com.timetracker.app.data.local.AttentionActivityDocument
+import com.timetracker.app.data.local.AttentionGoalDocument
 import com.timetracker.app.data.local.PersonDocument
 import com.timetracker.app.domain.AiEngineMode
 import com.timetracker.app.domain.FactualSnapshot
+import com.timetracker.app.domain.GoalEvaluation
+import com.timetracker.app.domain.GoalEvaluator
 import com.timetracker.app.domain.LlmInterpretation
 import com.timetracker.app.domain.RecommendationItem
 import com.timetracker.app.domain.TimeWindowAnalytics
@@ -85,6 +88,12 @@ data class CloudBackupUiState(
     val lastBackupSizeBytes: Long = 0L,
     val statusMessage: String? = null,
     val errorMessage: String? = null
+)
+
+data class GoalsUiState(
+    val evaluations: List<GoalEvaluation> = emptyList(),
+    val persons: List<PersonDocument> = emptyList(),
+    val suggestedActions: List<String> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -266,6 +275,34 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             zoneId = ZoneId.systemDefault()
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.timetracker.app.domain.AppUsageSummary())
+
+    val goalsState: StateFlow<GoalsUiState> = combine(
+        store.observeGoals(),
+        store.observeActivities(),
+        allPersons
+    ) { goals, activities, persons ->
+        val evaluations = GoalEvaluator.evaluateAll(
+            goals = goals,
+            activities = activities,
+            persons = persons,
+            nowMs = System.currentTimeMillis(),
+            zoneId = ZoneId.systemDefault()
+        )
+        val topActions = activities
+            .map { it.actionType.trim() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(8)
+        GoalsUiState(
+            evaluations = evaluations,
+            persons = persons,
+            suggestedActions = topActions
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GoalsUiState())
 
     init {
         viewModelScope.launch {
@@ -792,6 +829,46 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
         _aiRecommendations.update { Triple(it.first, it.second, null) }
     }
 
+    // --- Attention Goals Actions ---
+    fun saveGoal(goal: AttentionGoalDocument) {
+        viewModelScope.launch {
+            runCatching {
+                val normalized = goal.copy(
+                    title = goal.title.trim(),
+                    actionFilter = goal.actionFilter.trim(),
+                    targetMinutes = goal.targetMinutes.coerceAtLeast(1L),
+                    createdAtUtc = if (goal.createdAtUtc > 0L) goal.createdAtUtc else System.currentTimeMillis()
+                )
+                store.upsertGoal(normalized)
+                triggerAutoBackupIfEnabled()
+                logger.info(
+                    "Goals",
+                    "Saved attention goal",
+                    mapOf(
+                        "goalId" to normalized.id,
+                        "cadence" to normalized.cadence,
+                        "direction" to normalized.direction,
+                        "targetMinutes" to normalized.targetMinutes
+                    )
+                )
+            }.onFailure { ex ->
+                logger.error("Goals", "Failed to save attention goal", ex)
+            }
+        }
+    }
+
+    fun deleteGoal(goalId: String) {
+        viewModelScope.launch {
+            runCatching {
+                store.deleteGoal(goalId)
+                triggerAutoBackupIfEnabled()
+                logger.info("Goals", "Deleted attention goal", mapOf("goalId" to goalId))
+            }.onFailure { ex ->
+                logger.error("Goals", "Failed to delete attention goal", ex)
+            }
+        }
+    }
+
     fun requestGeminiResearch() {
         val key = _geminiApiKey.value.trim()
         if (key.isBlank()) {
@@ -818,7 +895,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
         viewModelScope.launch {
             val persons = store.getPersons()
-            val activities = store.getActivities()
+            val allActivities = store.getActivities()
+            val activities = allActivities
                 .filter { !it.isActive && it.startTimestampUtc in fromMs until toMs }
                 .sortedBy { it.startTimestampUtc }
             if (activities.isEmpty()) {
@@ -827,6 +905,13 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             }
             val snapshot = app.recommendationEngine.buildFactualSnapshot(activities, persons, zone)
             val analytics = TimeWindowAnalytics.analyze(activities, persons, cfg.preset, zone, windowMinutes)
+            val goalEvaluations = GoalEvaluator.evaluateAll(
+                goals = store.getGoals(),
+                activities = allActivities,
+                persons = persons,
+                nowMs = System.currentTimeMillis(),
+                zoneId = zone
+            )
 
             _aiRecommendations.value = Triple(_aiRecommendations.value.first, true, null)
             val result = app.recommendationEngine.fetchGeminiResearchRecommendations(
@@ -835,6 +920,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 analytics = analytics,
                 persons = persons,
                 activities = activities,
+                goalEvaluations = goalEvaluations,
                 windowLabel = windowLabel,
                 zoneId = zone,
                 onMetricRecorded = { metric -> store.insertRecommendationMetric(metric) }

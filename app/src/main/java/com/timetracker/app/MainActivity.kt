@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.timetracker.app.ui.TimeTrackerViewModel
+import com.timetracker.app.ui.screens.GoalsScreen
 import com.timetracker.app.ui.screens.ObserveScreen
 import com.timetracker.app.ui.screens.OnboardingScreen
 import com.timetracker.app.ui.screens.RecommendScreen
@@ -98,6 +100,7 @@ private fun TimeTrackerRoot(
     val hasCompletedOnboarding by vm.hasCompletedOnboarding.collectAsState()
     val recordState by vm.recordState.collectAsState()
     val observeState by vm.observeState.collectAsState()
+    val goalsState by vm.goalsState.collectAsState()
     val recommendState by vm.recommendState.collectAsState()
     val activeActivities by vm.activeActivities.collectAsState()
     val recentActivities by vm.recentActivities.collectAsState()
@@ -235,7 +238,8 @@ private fun TimeTrackerRoot(
     val tabs = listOf(
         Triple("Record", Icons.Default.Mic, 0),
         Triple("Observe", Icons.Default.BarChart, 1),
-        Triple("Recommend", Icons.Default.Lightbulb, 2)
+        Triple("Goals", Icons.Default.Flag, 2),
+        Triple("Recommend", Icons.Default.Lightbulb, 3)
     )
 
     val selfPerson = remember(allPersons) {
@@ -336,7 +340,12 @@ private fun TimeTrackerRoot(
                     onShiftAnchor = vm::shiftAnchorDate,
                     onSetCustomRange = vm::setCustomRange
                 )
-                2 -> RecommendScreen(
+                2 -> GoalsScreen(
+                    state = goalsState,
+                    onSaveGoal = vm::saveGoal,
+                    onDeleteGoal = vm::deleteGoal
+                )
+                3 -> RecommendScreen(
                     state = recommendState,
                     onSelectPreset = vm::selectRecommendWindowPreset,
                     onShiftAnchor = vm::shiftRecommendAnchorDate,

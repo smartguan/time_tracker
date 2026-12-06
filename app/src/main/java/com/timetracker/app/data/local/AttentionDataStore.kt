@@ -51,6 +51,12 @@ interface AttentionStore {
     fun observeBatteryMetrics(): Flow<List<BatteryUsageSampleDocument>>
     suspend fun insertBatterySample(sample: BatteryUsageSampleDocument)
 
+    // --- Attention Goals ---
+    fun observeGoals(): Flow<List<AttentionGoalDocument>>
+    suspend fun getGoals(): List<AttentionGoalDocument>
+    suspend fun upsertGoal(goal: AttentionGoalDocument)
+    suspend fun deleteGoal(goalId: String)
+
     // --- Logs ---
     suspend fun insertLog(log: AppLogEntity)
     fun observeLogs(level: String = "ALL", query: String = "", limit: Int = 200): Flow<List<AppLogEntity>>
@@ -70,6 +76,7 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
     private val activityMetricsFile = File(baseDir, "activity_metrics.json")
     private val recommendationMetricsFile = File(baseDir, "recommendation_metrics.json")
     private val batteryMetricsFile = File(baseDir, "battery_metrics.json")
+    private val goalsFile = File(baseDir, "attention_goals.json")
     private val logsFile = File(baseDir, "app_logs.json")
 
     private val personsFlow = MutableStateFlow<List<PersonDocument>>(loadPersonsSync())
@@ -77,6 +84,7 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
     private val activityMetricsFlow = MutableStateFlow<List<ActivityMetricDocument>>(loadActivityMetricsSync())
     private val recommendationMetricsFlow = MutableStateFlow<List<RecommendationMetricDocument>>(loadRecommendationMetricsSync())
     private val batteryMetricsFlow = MutableStateFlow<List<BatteryUsageSampleDocument>>(loadBatteryMetricsSync())
+    private val goalsFlow = MutableStateFlow<List<AttentionGoalDocument>>(loadGoalsSync())
     private val logsFlow = MutableStateFlow<List<AppLogEntity>>(loadLogsSync())
 
     private fun loadPersonsSync(): List<PersonDocument> = runCatching {
@@ -107,6 +115,12 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
         if (!batteryMetricsFile.exists()) return emptyList()
         val arr = JSONArray(batteryMetricsFile.readText(Charsets.UTF_8))
         (0 until arr.length()).map { BatteryUsageSampleDocument.fromJson(arr.getJSONObject(it)) }
+    }.getOrDefault(emptyList())
+
+    private fun loadGoalsSync(): List<AttentionGoalDocument> = runCatching {
+        if (!goalsFile.exists()) return emptyList()
+        val arr = JSONArray(goalsFile.readText(Charsets.UTF_8))
+        (0 until arr.length()).map { AttentionGoalDocument.fromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
     private fun loadLogsSync(): List<AppLogEntity> = runCatching {
@@ -237,6 +251,32 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
         }
     }
 
+    override fun observeGoals(): Flow<List<AttentionGoalDocument>> = goalsFlow
+
+    override suspend fun getGoals(): List<AttentionGoalDocument> = goalsFlow.value
+
+    override suspend fun upsertGoal(goal: AttentionGoalDocument) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = goalsFlow.value.toMutableList()
+            val idx = updated.indexOfFirst { it.id == goal.id }
+            if (idx >= 0) updated[idx] = goal else updated.add(goal)
+            goalsFlow.value = updated
+            val arr = JSONArray().apply { updated.forEach { put(it.toJson()) } }
+            writeAtomic(goalsFile, arr)
+        }
+    }
+
+    override suspend fun deleteGoal(goalId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = goalsFlow.value.filterNot { it.id == goalId }
+            if (updated.size != goalsFlow.value.size) {
+                goalsFlow.value = updated
+                val arr = JSONArray().apply { updated.forEach { put(it.toJson()) } }
+                writeAtomic(goalsFile, arr)
+            }
+        }
+    }
+
     override suspend fun insertLog(log: AppLogEntity) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val updated = (listOf(log) + logsFlow.value).take(500)
@@ -271,6 +311,7 @@ class JsonFileAttentionStore(private val baseDir: File) : AttentionStore {
             activityMetricsFlow.value = loadActivityMetricsSync()
             recommendationMetricsFlow.value = loadRecommendationMetricsSync()
             batteryMetricsFlow.value = loadBatteryMetricsSync()
+            goalsFlow.value = loadGoalsSync()
             logsFlow.value = loadLogsSync()
         }
     }
@@ -285,6 +326,7 @@ class InMemoryAttentionStore : AttentionStore {
     private val activityMetricsFlow = MutableStateFlow<List<ActivityMetricDocument>>(emptyList())
     private val recommendationMetricsFlow = MutableStateFlow<List<RecommendationMetricDocument>>(emptyList())
     private val batteryMetricsFlow = MutableStateFlow<List<BatteryUsageSampleDocument>>(emptyList())
+    private val goalsFlow = MutableStateFlow<List<AttentionGoalDocument>>(emptyList())
     private val logsFlow = MutableStateFlow<List<AppLogEntity>>(emptyList())
 
     override fun observePersons(): Flow<List<PersonDocument>> = personsFlow
@@ -342,6 +384,18 @@ class InMemoryAttentionStore : AttentionStore {
     override fun observeBatteryMetrics(): Flow<List<BatteryUsageSampleDocument>> = batteryMetricsFlow
     override suspend fun insertBatterySample(sample: BatteryUsageSampleDocument) {
         batteryMetricsFlow.value = batteryMetricsFlow.value + sample
+    }
+
+    override fun observeGoals(): Flow<List<AttentionGoalDocument>> = goalsFlow
+    override suspend fun getGoals(): List<AttentionGoalDocument> = goalsFlow.value
+    override suspend fun upsertGoal(goal: AttentionGoalDocument) {
+        val updated = goalsFlow.value.toMutableList()
+        val idx = updated.indexOfFirst { it.id == goal.id }
+        if (idx >= 0) updated[idx] = goal else updated.add(goal)
+        goalsFlow.value = updated
+    }
+    override suspend fun deleteGoal(goalId: String) {
+        goalsFlow.value = goalsFlow.value.filterNot { it.id == goalId }
     }
 
     override suspend fun insertLog(log: AppLogEntity) {

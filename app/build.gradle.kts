@@ -13,8 +13,8 @@ android {
         applicationId = "com.timetracker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "1.0.55-mvp"
+        versionCode = 56
+        versionName = "1.0.56-mvp"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

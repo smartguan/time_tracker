@@ -203,6 +203,7 @@ class RecommendationEngine(
         analytics: WindowAnalytics,
         persons: List<PersonDocument> = emptyList(),
         activities: List<AttentionActivityDocument> = emptyList(),
+        goalEvaluations: List<GoalEvaluation> = emptyList(),
         windowLabel: String = "",
         zoneId: ZoneId = ZoneId.systemDefault(),
         onMetricRecorded: (suspend (com.timetracker.app.data.local.RecommendationMetricDocument) -> Unit)? = null
@@ -264,6 +265,25 @@ class RecommendationEngine(
                         }
                     }
                 })
+                if (goalEvaluations.isNotEmpty()) {
+                    put("attentionGoals", JSONArray().apply {
+                        goalEvaluations.forEach { eval ->
+                            put(JSONObject().apply {
+                                put("title", eval.displayTitle)
+                                put("cadence", eval.goal.goalCadence.name)
+                                put("direction", eval.goal.goalDirection.name)
+                                put("targetMinutes", eval.targetMinutes)
+                                put("currentMinutes", eval.currentMinutes)
+                                put("status", eval.status.name)
+                                put("streak", "${eval.streakCount}${eval.streakUnit}")
+                                put("person", eval.person?.name ?: "Anyone")
+                                if (eval.goal.actionFilter.isNotBlank()) {
+                                    put("actionFilter", eval.goal.actionFilter)
+                                }
+                            })
+                        }
+                    })
+                }
                 put("activities", JSONArray().apply {
                     sortedActivities.forEach { act ->
                         val startZdt = Instant.ofEpochMilli(act.startTimestampUtc).atZone(zoneId)
@@ -288,8 +308,9 @@ class RecommendationEngine(
                 1. Base EVERY insight strictly on the factual JSON below (including the chronological `activities` list in `timeWindow`). Do NOT invent activities or numbers.
                 2. IMPORTANT IDENTITY CONTEXT: The person in `peopleContext` with `"isUserSelf": true` (name: "${snapshot.userSelfName}") IS the user themselves (representing their solo/personal activities like work, sleep, rest, self-care). NEVER treat "${snapshot.userSelfName}" as a separate third person, and use each other person's `relationshipToUser` accurately (e.g., Son, Spouse).
                 3. Analyze patterns across the individual `activities` (timing, transitions, routines, caregiving vs solo balance, late-night habits) as well as the two metrics: `clockTimeMinutes` (absolute wall-clock time) and `attentionGivenMinutes` (scaled attention across all participating people).
-                4. Pair each recommendation with a real, legitimate peer-reviewed study or recognized medical/scientific guideline.
-                5. Return ONLY a JSON array of 2-3 objects with exact keys:
+                4. If `attentionGoals` is present, explicitly evaluate the user's goal progress & streaks—celebrating active streaks and giving concrete schedule adjustments for any goals falling behind (`IN_PROGRESS`) or exceeding limits (`OVER_LIMIT`).
+                5. Pair each recommendation with a real, legitimate peer-reviewed study or recognized medical/scientific guideline.
+                6. Return ONLY a JSON array of 2-3 objects with exact keys:
                    "title", "severity" ("HIGH"|"MEDIUM"|"INFO"), "factualEvidence", "actionableIdea", "researchCitation".
 
                 USER FACTUAL DATA:
