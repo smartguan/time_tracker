@@ -99,7 +99,7 @@ class AttentionWidgetProvider : AppWidgetProvider() {
 
             val persons = app.store.getPersons()
             val personMap = persons.associateBy { it.id }
-            val active = app.store.getActiveActivities().firstOrNull()
+            val actives = app.store.getActiveActivities()
 
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
@@ -140,38 +140,74 @@ class AttentionWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            fun formatPath(act: com.timetracker.app.data.local.AttentionActivityDocument): String {
+                val peopleLabel = formatPeopleLabel(act.personIds.mapNotNull { personMap[it]?.name })
+                return "$peopleLabel → ${act.actionType} → ${act.details}"
+            }
+
+            fun buildCompletePi(widgetId: Int, slot: Int, activityId: String): PendingIntent {
+                val completeIntent = Intent(context, AttentionWidgetProvider::class.java).apply {
+                    action = ACTION_COMPLETE_ACTIVE
+                    putExtra(EXTRA_ACTIVITY_ID, activityId)
+                }
+                return PendingIntent.getBroadcast(
+                    context,
+                    (widgetId * 10) + 2000 + slot,
+                    completeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
             for (widgetId in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_attention)
                 views.setOnClickPendingIntent(R.id.widget_root, openAppPi)
                 views.setOnClickPendingIntent(R.id.widget_mic_btn, autoVoicePi)
 
-                if (active != null) {
-                    val peopleLabel = formatPeopleLabel(active.personIds.mapNotNull { personMap[it]?.name })
-                    val path = "$peopleLabel → ${active.actionType} → ${active.details}"
-                    val elapsedMs = (System.currentTimeMillis() - active.startTimestampUtc).coerceAtLeast(0L)
-                    val chronometerBase = SystemClock.elapsedRealtime() - elapsedMs
+                if (actives.isNotEmpty()) {
+                    val first = actives[0]
+                    val elapsedMs1 = (System.currentTimeMillis() - first.startTimestampUtc).coerceAtLeast(0L)
+                    val base1 = SystemClock.elapsedRealtime() - elapsedMs1
 
-                    views.setTextViewText(R.id.widget_status_label, "● In Progress")
+                    val statusHeader = if (actives.size > 1) "● In Progress (${actives.size})" else "● In Progress"
+                    views.setTextViewText(R.id.widget_status_label, statusHeader)
                     views.setViewVisibility(R.id.widget_chronometer, View.VISIBLE)
-                    views.setChronometer(R.id.widget_chronometer, chronometerBase, null, true)
-                    views.setTextViewText(R.id.widget_primary_text, path)
-                    views.setTextViewText(
-                        R.id.widget_secondary_text,
-                        "Today: ${TimeWindowAnalytics.formatDuration(todayAnalytics.totalMinutes)} · ${todayAnalytics.sessionCount} done"
-                    )
+                    views.setChronometer(R.id.widget_chronometer, base1, null, true)
+                    views.setTextViewText(R.id.widget_primary_text, formatPath(first))
 
-                    val completeIntent = Intent(context, AttentionWidgetProvider::class.java).apply {
-                        action = ACTION_COMPLETE_ACTIVE
-                        putExtra(EXTRA_ACTIVITY_ID, active.id)
+                    val extraCount = (actives.size - 3).coerceAtLeast(0)
+                    val footer = buildString {
+                        append("Today: ${TimeWindowAnalytics.formatDuration(todayAnalytics.totalMinutes)} · ${todayAnalytics.sessionCount} done")
+                        if (extraCount > 0) append(" · +$extraCount more")
                     }
-                    val completePi = PendingIntent.getBroadcast(
-                        context,
-                        widgetId + 2000,
-                        completeIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
+                    views.setTextViewText(R.id.widget_secondary_text, footer)
                     views.setViewVisibility(R.id.widget_complete_btn, View.VISIBLE)
-                    views.setOnClickPendingIntent(R.id.widget_complete_btn, completePi)
+                    views.setOnClickPendingIntent(R.id.widget_complete_btn, buildCompletePi(widgetId, 1, first.id))
+
+                    // Row 2
+                    if (actives.size >= 2) {
+                        val second = actives[1]
+                        val base2 = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - second.startTimestampUtc).coerceAtLeast(0L)
+                        views.setViewVisibility(R.id.widget_active_row_2, View.VISIBLE)
+                        views.setTextViewText(R.id.widget_active_text_2, formatPath(second))
+                        views.setChronometer(R.id.widget_chronometer_2, base2, null, true)
+                        views.setOnClickPendingIntent(R.id.widget_complete_btn_2, buildCompletePi(widgetId, 2, second.id))
+                    } else {
+                        views.setViewVisibility(R.id.widget_active_row_2, View.GONE)
+                        views.setChronometer(R.id.widget_chronometer_2, SystemClock.elapsedRealtime(), null, false)
+                    }
+
+                    // Row 3
+                    if (actives.size >= 3) {
+                        val third = actives[2]
+                        val base3 = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - third.startTimestampUtc).coerceAtLeast(0L)
+                        views.setViewVisibility(R.id.widget_active_row_3, View.VISIBLE)
+                        views.setTextViewText(R.id.widget_active_text_3, formatPath(third))
+                        views.setChronometer(R.id.widget_chronometer_3, base3, null, true)
+                        views.setOnClickPendingIntent(R.id.widget_complete_btn_3, buildCompletePi(widgetId, 3, third.id))
+                    } else {
+                        views.setViewVisibility(R.id.widget_active_row_3, View.GONE)
+                        views.setChronometer(R.id.widget_chronometer_3, SystemClock.elapsedRealtime(), null, false)
+                    }
                 } else {
                     views.setTextViewText(
                         R.id.widget_status_label,
@@ -189,6 +225,10 @@ class AttentionWidgetProvider : AppWidgetProvider() {
                         }
                     )
                     views.setViewVisibility(R.id.widget_complete_btn, View.GONE)
+                    views.setViewVisibility(R.id.widget_active_row_2, View.GONE)
+                    views.setViewVisibility(R.id.widget_active_row_3, View.GONE)
+                    views.setChronometer(R.id.widget_chronometer_2, SystemClock.elapsedRealtime(), null, false)
+                    views.setChronometer(R.id.widget_chronometer_3, SystemClock.elapsedRealtime(), null, false)
                 }
 
                 manager.updateAppWidget(widgetId, views)
