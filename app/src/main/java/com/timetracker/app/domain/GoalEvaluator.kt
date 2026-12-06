@@ -47,20 +47,32 @@ object GoalEvaluator {
 
     fun defaultTitle(goal: AttentionGoalDocument, person: PersonDocument?): String {
         val dir = goal.goalDirection
-        val cadence = goal.goalCadence
-        val targetLabel = TimeWindowAnalytics.formatDuration(goal.targetMinutes)
         val filter = goal.actionFilter.trim()
         val personName = person?.name?.takeIf { it.isNotBlank() }
+        val isSelf = person?.relationshipToUser.equals("Self", ignoreCase = true)
 
-        return when {
-            personName != null && filter.isNotBlank() ->
-                "${dir.shortLabel} $targetLabel${cadence.unitSuffix} · $filter ($personName)"
-            personName != null ->
-                "${dir.shortLabel} $targetLabel${cadence.unitSuffix} with $personName"
-            filter.isNotBlank() ->
-                "${dir.shortLabel} $targetLabel${cadence.unitSuffix} · $filter"
-            else ->
-                "${dir.shortLabel} $targetLabel${cadence.unitSuffix} total attention"
+        return if (dir == GoalDirection.AT_MOST) {
+            when {
+                personName != null && filter.isNotBlank() ->
+                    if (isSelf) "Limit $filter" else "Limit $filter with $personName"
+                personName != null ->
+                    "Limit time with $personName"
+                filter.isNotBlank() ->
+                    "Limit $filter"
+                else ->
+                    "Daily attention cap"
+            }
+        } else {
+            when {
+                personName != null && filter.isNotBlank() ->
+                    if (isSelf) "$filter for $personName" else "$filter with $personName"
+                personName != null ->
+                    if (isSelf) "Self-care for $personName" else "Quality time with $personName"
+                filter.isNotBlank() ->
+                    filter
+                else ->
+                    "Intentional attention"
+            }
         }
     }
 
@@ -122,20 +134,24 @@ object GoalEvaluator {
         val summaryLine = when (status) {
             GoalStatus.MET -> {
                 val extra = currentMinutes - target
-                if (extra > 0L) "$currentFmt / $targetFmt $periodWord · Met (+${TimeWindowAnalytics.formatDuration(extra)})"
-                else "$currentFmt / $targetFmt $periodWord · Goal met!"
+                if (extra > 0L) "$currentFmt $periodWord · +${TimeWindowAnalytics.formatDuration(extra)} bonus!"
+                else "$currentFmt $periodWord · Goal reached!"
             }
             GoalStatus.IN_PROGRESS -> {
                 val rem = (target - currentMinutes).coerceAtLeast(0L)
-                "$currentFmt / $targetFmt $periodWord · ${TimeWindowAnalytics.formatDuration(rem)} left"
+                if (currentMinutes == 0L) {
+                    "Ready for $targetFmt $periodWord"
+                } else {
+                    "$currentFmt of $targetFmt · ${TimeWindowAnalytics.formatDuration(rem)} to go"
+                }
             }
             GoalStatus.ON_TRACK -> {
                 val buffer = (target - currentMinutes).coerceAtLeast(0L)
-                "$currentFmt / $targetFmt limit $periodWord · ${TimeWindowAnalytics.formatDuration(buffer)} buffer"
+                "$currentFmt of $targetFmt cap · ${TimeWindowAnalytics.formatDuration(buffer)} buffer"
             }
             GoalStatus.OVER_LIMIT -> {
                 val over = (currentMinutes - target).coerceAtLeast(1L)
-                "$currentFmt / $targetFmt limit $periodWord · Over by ${TimeWindowAnalytics.formatDuration(over)}"
+                "$currentFmt of $targetFmt cap · ${TimeWindowAnalytics.formatDuration(over)} over"
             }
         }
 

@@ -1,15 +1,22 @@
 package com.timetracker.app.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,27 +32,28 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.PriorityHigh
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,11 +66,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.timetracker.app.data.local.AttentionGoalDocument
 import com.timetracker.app.data.local.GoalCadence
 import com.timetracker.app.data.local.GoalDirection
@@ -75,12 +89,17 @@ import com.timetracker.app.domain.TimeWindowAnalytics
 import com.timetracker.app.ui.GoalsUiState
 import com.timetracker.app.ui.components.PersonAvatar
 
-private val EmeraldSuccess = Color(0xFF10B981)
-private val AmberStreak = Color(0xFFF59E0B)
+private val EmeraldJoy = Color(0xFF10B981)
+private val MintGlow = Color(0xFF34D399)
+private val WarmAmber = Color(0xFFF59E0B)
+private val SoftCoral = Color(0xFFFB7185)
+private val WarmRose = Color(0xFFEC4899)
+private val ElectricIndigo = Color(0xFF6366F1)
 
 data class GoalTemplatePreset(
     val label: String,
     val subtitle: String,
+    val person: PersonDocument?,
     val personId: String?,
     val actionFilter: String,
     val direction: GoalDirection,
@@ -104,9 +123,6 @@ fun GoalsScreen(
         state.evaluations.filter { it.goal.goalCadence == GoalCadence.WEEKLY }
     }
 
-    val healthyCount = state.evaluations.count { it.isHealthy }
-    val bestStreak = state.evaluations.maxByOrNull { it.streakCount }
-
     val suggestedTemplates = remember(state.persons) {
         buildSuggestedGoalTemplates(state.persons)
     }
@@ -114,97 +130,31 @@ fun GoalsScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Hero Summary Card
+            // Warm, Playful Family Momentum Hero Card
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Attention Goals",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (state.evaluations.isEmpty()) {
-                                        "Turn tracking into intentional presence & healthy limits."
-                                    } else {
-                                        "$healthyCount of ${state.evaluations.size} goals on track right now"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (bestStreak != null && bestStreak.streakCount > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = AmberStreak.copy(alpha = 0.16f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.LocalFireDepartment,
-                                            contentDescription = null,
-                                            tint = AmberStreak,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "${bestStreak.streakCount}${bestStreak.streakUnit} best",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AmberStreak
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (state.evaluations.isEmpty()) {
-                            Button(
-                                onClick = {
-                                    editingGoal = null
-                                    showEditor = true
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Create Your First Goal")
-                            }
-                        }
+                FamilyGoalsHeroCard(
+                    evaluations = state.evaluations,
+                    onCreateFirst = {
+                        editingGoal = null
+                        showEditor = true
                     }
-                }
+                )
             }
 
-            // Daily Goals Section
+            // Daily Family Intentions
             if (dailyGoals.isNotEmpty()) {
                 item {
                     SectionHeader(
-                        title = "Daily Goals",
-                        subtitle = "Resets each midnight · 7-day rhythm"
+                        emoji = "☀️",
+                        title = "Daily Rhythms",
+                        subtitle = "Little moments every day · 7-day heartbeat"
                     )
                 }
                 items(dailyGoals, key = { it.goal.id }) { eval ->
-                    GoalProgressCard(
+                    FamilyGoalCard(
                         eval = eval,
                         onEdit = {
                             editingGoal = eval.goal
@@ -215,16 +165,17 @@ fun GoalsScreen(
                 }
             }
 
-            // Weekly Goals Section
+            // Weekly Family Intentions
             if (weeklyGoals.isNotEmpty()) {
                 item {
                     SectionHeader(
-                        title = "Weekly Goals",
-                        subtitle = "Mon – Sun · 4-week consistency"
+                        emoji = "🌿",
+                        title = "Weekly Intentions",
+                        subtitle = "Steady balance across Mon – Sun"
                     )
                 }
                 items(weeklyGoals, key = { it.goal.id }) { eval ->
-                    GoalProgressCard(
+                    FamilyGoalCard(
                         eval = eval,
                         onEdit = {
                             editingGoal = eval.goal
@@ -235,20 +186,25 @@ fun GoalsScreen(
                 }
             }
 
-            // Quick-Start Personalized Templates
+            // Personalized Family Ideas Strip
             if (suggestedTemplates.isNotEmpty()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(
-                            title = if (state.evaluations.isEmpty()) "Quick Ideas (Tap to Customize)" else "Add Another Intention",
-                            subtitle = "Personalized from your People profiles"
+                            emoji = "✨",
+                            title = if (state.evaluations.isEmpty()) "Family Goal Ideas" else "Inspire Another Intention",
+                            subtitle = "Tap any card to personalize & start"
                         )
-                        suggestedTemplates.forEach { preset ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            suggestedTemplates.forEach { preset ->
+                                TemplateIdeaCard(
+                                    preset = preset,
+                                    onClick = {
                                         editingGoal = AttentionGoalDocument(
                                             personId = preset.personId,
                                             actionFilter = preset.actionFilter,
@@ -258,34 +214,8 @@ fun GoalsScreen(
                                             createdAtUtc = 0L
                                         )
                                         showEditor = true
-                                    },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 1.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = preset.label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = preset.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Use template",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -293,7 +223,7 @@ fun GoalsScreen(
             }
         }
 
-        FloatingActionButton(
+        ExtendedFloatingActionButton(
             onClick = {
                 editingGoal = null
                 showEditor = true
@@ -301,11 +231,12 @@ fun GoalsScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(18.dp),
+            shape = RoundedCornerShape(18.dp),
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "New Goal")
-        }
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+            text = { Text("New Goal", fontWeight = FontWeight.SemiBold) }
+        )
     }
 
     if (showEditor) {
@@ -323,130 +254,495 @@ fun GoalsScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, subtitle: String) {
-    Column(modifier = Modifier.padding(top = 4.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+private fun FamilyGoalsHeroCard(
+    evaluations: List<GoalEvaluation>,
+    onCreateFirst: () -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val totalCount = evaluations.size
+    val metOrHealthyCount = evaluations.count { it.isHealthy }
+    val metTargetsCount = evaluations.count { it.status == GoalStatus.MET }
+    val bestStreak = evaluations.maxByOrNull { it.streakCount }
+    val recentWins = evaluations.sumOf { eval -> eval.recentHistory.count { it.met == true } }
+
+    // Overall visual ring momentum: blend current period progress + recent wins so morning isn't a sad 0%
+    val rawMomentum = if (evaluations.isEmpty()) {
+        0f
+    } else {
+        evaluations.map { eval ->
+            when (eval.status) {
+                GoalStatus.MET -> 1f
+                GoalStatus.IN_PROGRESS -> eval.progressFraction.coerceIn(0f, 1f)
+                GoalStatus.ON_TRACK -> 1f
+                GoalStatus.OVER_LIMIT -> 0.25f
+            }
+        }.average().toFloat()
+    }
+    val displayRingProgress by animateFloatAsState(
+        targetValue = if (rawMomentum > 0f) rawMomentum else if (recentWins > 0) 0.14f else 0f,
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+        label = "heroRing"
+    )
+
+    val heroGradient = if (isDark) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF1E2448),
+                Color(0xFF281F44),
+                Color(0xFF1F2B3E)
+            )
         )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFEEF2FF),
+                Color(0xFFFDF2F8),
+                Color(0xFFFFFBEB)
+            )
         )
+    }
+
+    val headline = when {
+        evaluations.isEmpty() -> "Make Every Moment Count"
+        metOrHealthyCount == totalCount && totalCount > 0 -> "Showing Up Beautifully!"
+        metTargetsCount > 0 -> "Lovely Momentum Today!"
+        bestStreak != null && bestStreak.streakCount >= 3 -> "${bestStreak.streakCount}-Day Rhythm Going Strong!"
+        recentWins > 0 -> "Fresh Day, Warm Intentions"
+        else -> "Your Family Rhythm"
+    }
+
+    val subCopy = when {
+        evaluations.isEmpty() -> "Set gentle daily & weekly goals for the people you love—and for yourself."
+        metOrHealthyCount == totalCount -> "Every active intention is right on track. Take a moment to appreciate it."
+        metTargetsCount > 0 -> "$metTargetsCount of $totalCount goals already celebrated today—keep the warmth going."
+        bestStreak != null && bestStreak.streakCount > 0 ->
+            "You've kept a ${bestStreak.streakCount}${bestStreak.streakUnit} streak alive and hit $recentWins recent moments."
+        recentWins > 0 -> "$recentWins fulfilling moments completed recently. Ready for today's first one!"
+        else -> "Every small logged moment lights up your family rhythm."
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDark) Color.White.copy(alpha = 0.08f) else ElectricIndigo.copy(alpha = 0.14f)
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(heroGradient)
+                .padding(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (isDark) Color(0xFFFBBF24) else WarmRose,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "FAMILY INTENTIONS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = if (isDark) Color(0xFFA5B4FC) else ElectricIndigo
+                            )
+                        }
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = subCopy,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (evaluations.isNotEmpty()) {
+                        // Playful Multi-Tone Circular Progress Ring
+                        Box(
+                            modifier = Modifier.size(68.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val trackColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.75f)
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val stroke = 8.dp.toPx()
+                                val inset = stroke / 2f
+                                val arcSize = Size(size.width - stroke, size.height - stroke)
+                                drawArc(
+                                    color = trackColor,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = arcSize,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(ElectricIndigo, WarmRose, WarmAmber, EmeraldJoy, ElectricIndigo)
+                                    ),
+                                    startAngle = -90f,
+                                    sweepAngle = (displayRingProgress * 360f).coerceIn(0f, 360f),
+                                    useCenter = false,
+                                    topLeft = Offset(inset, inset),
+                                    size = arcSize,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "$metOrHealthyCount/$totalCount",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "today",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (evaluations.isNotEmpty()) {
+                    // Rewarding Stat Pills
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (bestStreak != null && bestStreak.streakCount > 0) {
+                            HeroPillBadge(
+                                icon = Icons.Default.LocalFireDepartment,
+                                iconTint = WarmAmber,
+                                bgColor = if (isDark) WarmAmber.copy(alpha = 0.18f) else Color(0xFFFEF3C7),
+                                textColor = if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                text = "${bestStreak.streakCount}${bestStreak.streakUnit} best streak"
+                            )
+                        }
+                        if (recentWins > 0) {
+                            HeroPillBadge(
+                                icon = Icons.Default.Favorite,
+                                iconTint = WarmRose,
+                                bgColor = if (isDark) WarmRose.copy(alpha = 0.18f) else Color(0xFFFCE7F3),
+                                textColor = if (isDark) Color(0xFFF9A8D4) else Color(0xFFBE185D),
+                                text = "$recentWins moments celebrated"
+                            )
+                        }
+                        HeroPillBadge(
+                            icon = Icons.Default.WbSunny,
+                            iconTint = EmeraldJoy,
+                            bgColor = if (isDark) EmeraldJoy.copy(alpha = 0.18f) else Color(0xFFD1FAE5),
+                            textColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
+                            text = "${evaluations.size} active goals"
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onCreateFirst,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Create Your First Family Goal")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun GoalProgressCard(
+private fun HeroPillBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    bgColor: Color,
+    textColor: Color,
+    text: String
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(14.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = textColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(emoji: String, title: String, subtitle: String) {
+    Row(
+        modifier = Modifier.padding(top = 2.dp, start = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(text = emoji, fontSize = 18.sp)
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun FamilyGoalCard(
     eval: GoalEvaluation,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isDark = isSystemInDarkTheme()
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val statusColor = when (eval.status) {
-        GoalStatus.MET -> EmeraldSuccess
-        GoalStatus.ON_TRACK -> EmeraldSuccess
-        GoalStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary
-        GoalStatus.OVER_LIMIT -> MaterialTheme.colorScheme.error
+    val personAccent = remember(eval.person?.colorHex) {
+        eval.person?.colorHex?.let { Color(it) } ?: ElectricIndigo
+    }
+
+    val ringColor = when (eval.status) {
+        GoalStatus.MET -> EmeraldJoy
+        GoalStatus.ON_TRACK -> EmeraldJoy
+        GoalStatus.IN_PROGRESS -> personAccent
+        GoalStatus.OVER_LIMIT -> SoftCoral
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = eval.progressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "goalProgress"
+    )
+
+    val cardBg = when {
+        eval.status == GoalStatus.MET && !isDark -> Color(0xFFF0FDF4)
+        eval.status == GoalStatus.MET && isDark -> Color(0xFF0E2920)
+        eval.status == GoalStatus.OVER_LIMIT && !isDark -> Color(0xFFFFF1F2)
+        eval.status == GoalStatus.OVER_LIMIT && isDark -> Color(0xFF2D161C)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    val borderColor = when (eval.status) {
+        GoalStatus.MET -> EmeraldJoy.copy(alpha = if (isDark) 0.45f else 0.35f)
+        GoalStatus.OVER_LIMIT -> SoftCoral.copy(alpha = if (isDark) 0.45f else 0.35f)
+        else -> personAccent.copy(alpha = if (isDark) 0.22f else 0.14f)
     }
 
     val statusPillText = when (eval.status) {
-        GoalStatus.MET -> "Met"
-        GoalStatus.ON_TRACK -> "Within limit"
-        GoalStatus.IN_PROGRESS -> "${(eval.progressFraction.coerceIn(0f, 1f) * 100).toInt()}%"
-        GoalStatus.OVER_LIMIT -> "Over limit"
+        GoalStatus.MET -> "✨ Goal Met"
+        GoalStatus.ON_TRACK -> "✓ Safe"
+        GoalStatus.IN_PROGRESS -> {
+            val pct = (eval.progressFraction.coerceIn(0f, 1f) * 100).toInt()
+            if (pct == 0) "Start" else "$pct%"
+        }
+        GoalStatus.OVER_LIMIT -> "Over cap"
     }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onEdit() },
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Top Row: Avatar with live progress halo + warm title + streak pill + menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (eval.person != null) {
-                    PersonAvatar(
-                        name = eval.person.name,
-                        profilePicPath = eval.person.profilePic,
-                        colorHex = eval.person.colorHex,
-                        size = 42.dp
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Group,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                // Avatar wrapped in animated circular ring
+                Box(
+                    modifier = Modifier.size(54.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val haloTrack = ringColor.copy(alpha = 0.18f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = 4.dp.toPx()
+                        val inset = stroke / 2f
+                        val arcSize = Size(size.width - stroke, size.height - stroke)
+                        drawArc(
+                            color = haloTrack,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
                         )
+                        val sweep = when (eval.status) {
+                            GoalStatus.MET -> 360f
+                            else -> (animatedProgress * 360f).coerceAtLeast(if (eval.currentMinutes > 0L) 18f else 0f)
+                        }
+                        if (sweep > 0f) {
+                            drawArc(
+                                color = ringColor,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    if (eval.person != null) {
+                        PersonAvatar(
+                            name = eval.person.name,
+                            profilePicPath = eval.person.profilePic,
+                            colorHex = eval.person.colorHex,
+                            size = 42.dp
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Group,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    // Celebratory checkmark badge when Met
+                    if (eval.status == GoalStatus.MET) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldJoy)
+                                .border(2.dp, cardBg, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Met",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
                         text = eval.displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val ruleSummary = buildString {
-                        append(eval.goal.goalCadence.label)
-                        append(" · ")
-                        append(eval.goal.goalDirection.label)
-                        append(" ")
-                        append(TimeWindowAnalytics.formatDuration(eval.targetMinutes))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val targetPill = if (eval.goal.goalDirection == GoalDirection.AT_MOST) {
+                            "Under ${TimeWindowAnalytics.formatDuration(eval.targetMinutes)}${eval.goal.goalCadence.unitSuffix}"
+                        } else {
+                            "${TimeWindowAnalytics.formatDuration(eval.targetMinutes)}${eval.goal.goalCadence.unitSuffix}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = personAccent.copy(alpha = if (isDark) 0.22f else 0.11f)
+                        ) {
+                            Text(
+                                text = targetPill,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) Color.White.copy(alpha = 0.9f) else personAccent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                         if (eval.goal.actionFilter.isNotBlank()) {
-                            append(" · #${eval.goal.actionFilter.trim()}")
+                            Text(
+                                text = "#${eval.goal.actionFilter.trim()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                    Text(
-                        text = ruleSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
-                // Streak badge
+                // Warm Streak Pill
                 if (eval.streakCount > 0) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = AmberStreak.copy(alpha = 0.14f)
+                        color = if (isDark) WarmAmber.copy(alpha = 0.20f) else Color(0xFFFEF3C7)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.LocalFireDepartment,
                                 contentDescription = null,
-                                tint = AmberStreak,
-                                modifier = Modifier.size(14.dp)
+                                tint = WarmAmber,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "${eval.streakCount}${eval.streakUnit}",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = AmberStreak
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
                             )
                         }
                     }
@@ -455,7 +751,7 @@ private fun GoalProgressCard(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
@@ -494,18 +790,32 @@ private fun GoalProgressCard(
                 }
             }
 
-            // Progress Bar
-            LinearProgressIndicator(
-                progress = { eval.progressFraction.coerceIn(0f, 1f) },
+            // Custom Smooth Gradient Pill Progress Bar
+            val barTrack = if (isDark) Color.White.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+            val barBrush = when (eval.status) {
+                GoalStatus.MET, GoalStatus.ON_TRACK -> Brush.horizontalGradient(listOf(EmeraldJoy, MintGlow))
+                GoalStatus.OVER_LIMIT -> Brush.horizontalGradient(listOf(SoftCoral, Color(0xFFEF4444)))
+                GoalStatus.IN_PROGRESS -> Brush.horizontalGradient(listOf(personAccent, ElectricIndigo))
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(999.dp)),
-                color = statusColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
+                    .height(11.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(barTrack)
+            ) {
+                if (animatedProgress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgress.coerceAtLeast(0.05f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barBrush)
+                    )
+                }
+            }
 
-            // Numbers + Status Pill
+            // Warm Progress Summary + Status Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -514,43 +824,51 @@ private fun GoalProgressCard(
                 Text(
                     text = eval.summaryLine,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                    color = if (eval.status == GoalStatus.MET) {
+                        if (isDark) MintGlow else Color(0xFF047857)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = statusColor.copy(alpha = 0.14f)
+                    color = ringColor.copy(alpha = if (isDark) 0.22f else 0.13f)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        if (eval.status == GoalStatus.MET) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = statusColor, modifier = Modifier.size(12.dp))
-                        } else if (eval.status == GoalStatus.OVER_LIMIT) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = statusColor, modifier = Modifier.size(12.dp))
-                        }
-                        Text(
-                            text = statusPillText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusColor
-                        )
-                    }
+                    Text(
+                        text = statusPillText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark && eval.status == GoalStatus.MET) MintGlow else ringColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
                 }
             }
 
-            // Mini 7-Day / 4-Week Consistency Dots
+            // Guilt-Free, Rewarding 7-Day / 4-Week Rhythm Strip
             if (eval.recentHistory.isNotEmpty()) {
-                Row(
+                val isCapGoal = eval.goal.goalDirection == GoalDirection.AT_MOST
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isDark) Color.White.copy(alpha = 0.04f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
                 ) {
-                    eval.recentHistory.forEach { slot ->
-                        HistoryDotItem(slot = slot)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        eval.recentHistory.forEach { slot ->
+                            RewardingRhythmDot(
+                                slot = slot,
+                                accentColor = personAccent,
+                                isCapGoal = isCapGoal
+                            )
+                        }
                     }
                 }
             }
@@ -559,35 +877,144 @@ private fun GoalProgressCard(
 }
 
 @Composable
-private fun HistoryDotItem(slot: GoalHistorySlot) {
-    val dotColor = when (slot.met) {
-        true -> EmeraldSuccess
-        false -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-        null -> MaterialTheme.colorScheme.surfaceVariant
-    }
+private fun RewardingRhythmDot(
+    slot: GoalHistorySlot,
+    accentColor: Color,
+    isCapGoal: Boolean
+) {
+    val isDark = isSystemInDarkTheme()
+    val emptyFill = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(if (slot.isCurrent) 14.dp else 12.dp)
+                .size(if (slot.isCurrent) 24.dp else 22.dp)
                 .clip(CircleShape)
-                .background(dotColor)
+                .background(
+                    when {
+                        slot.met == true -> EmeraldJoy
+                        slot.met == false && isCapGoal -> SoftCoral.copy(alpha = 0.85f)
+                        slot.isCurrent -> accentColor.copy(alpha = 0.14f)
+                        else -> emptyFill
+                    }
+                )
                 .then(
-                    if (slot.isCurrent) {
-                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    if (slot.isCurrent && slot.met != true) {
+                        Modifier.border(2.dp, accentColor, CircleShape)
                     } else {
                         Modifier
                     }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                slot.met == true -> Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Goal hit",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
                 )
-        )
+                slot.met == false && isCapGoal -> Icon(
+                    imageVector = Icons.Default.PriorityHigh,
+                    contentDescription = "Over cap",
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
+                )
+                slot.isCurrent -> Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            }
+        }
         Text(
             text = slot.label,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (slot.isCurrent) FontWeight.Bold else FontWeight.Normal,
-            color = if (slot.isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = 11.sp,
+            fontWeight = if (slot.isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+            color = if (slot.isCurrent) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun TemplateIdeaCard(
+    preset: GoalTemplatePreset,
+    onClick: () -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val accent = preset.person?.colorHex?.let { Color(it) } ?: ElectricIndigo
+
+    Surface(
+        modifier = Modifier
+            .width(205.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.28f else 0.18f)),
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (preset.person != null) {
+                    PersonAvatar(
+                        name = preset.person.name,
+                        profilePicPath = preset.person.profilePic,
+                        colorHex = preset.person.colorHex,
+                        size = 34.dp
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Flag, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Use template",
+                        tint = accent,
+                        modifier = Modifier.padding(5.dp).size(16.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = preset.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = preset.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -651,7 +1078,6 @@ private fun GoalEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Direction: At least vs At most
                 Text("Goal Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -668,7 +1094,6 @@ private fun GoalEditorDialog(
                     )
                 }
 
-                // Cadence: Daily vs Weekly
                 Text("Frequency", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -685,8 +1110,7 @@ private fun GoalEditorDialog(
                     )
                 }
 
-                // Person Picker
-                Text("Person", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("Who", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -707,7 +1131,6 @@ private fun GoalEditorDialog(
                     }
                 }
 
-                // Optional Action / Keyword Filter
                 OutlinedTextField(
                     value = actionFilter,
                     onValueChange = { actionFilter = it },
@@ -735,7 +1158,6 @@ private fun GoalEditorDialog(
                     }
                 }
 
-                // Target Duration
                 Text("Target Time", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -773,7 +1195,6 @@ private fun GoalEditorDialog(
                     }
                 }
 
-                // Optional Custom Name
                 OutlinedTextField(
                     value = customTitle,
                     onValueChange = { customTitle = it },
@@ -805,31 +1226,46 @@ private fun buildSuggestedGoalTemplates(persons: List<PersonDocument>): List<Goa
     val selfPerson = persons.firstOrNull { it.relationshipToUser.equals("Self", ignoreCase = true) }
     val nonSelf = persons.filterNot { it.relationshipToUser.equals("Self", ignoreCase = true) }
 
-    nonSelf.firstOrNull()?.let { p1 ->
-        templates += GoalTemplatePreset(
-            label = "≥ 1h/day with ${p1.name}",
-            subtitle = "Daily quality attention target",
-            personId = p1.id,
-            actionFilter = "",
-            direction = GoalDirection.AT_LEAST,
-            cadence = GoalCadence.DAILY,
-            targetMinutes = 60L
-        )
-    }
-    nonSelf.getOrNull(1)?.let { p2 ->
-        templates += GoalTemplatePreset(
-            label = "≥ 3h/week with ${p2.name}",
-            subtitle = "Weekly relationship presence goal",
-            personId = p2.id,
-            actionFilter = "",
-            direction = GoalDirection.AT_LEAST,
-            cadence = GoalCadence.WEEKLY,
-            targetMinutes = 180L
-        )
+    nonSelf.forEachIndexed { idx, p ->
+        if (idx == 0) {
+            templates += GoalTemplatePreset(
+                label = "Play with ${p.name}",
+                subtitle = "30m/day of dedicated play",
+                person = p,
+                personId = p.id,
+                actionFilter = "Playing",
+                direction = GoalDirection.AT_LEAST,
+                cadence = GoalCadence.DAILY,
+                targetMinutes = 30L
+            )
+        } else if (idx == 1) {
+            templates += GoalTemplatePreset(
+                label = "Quality time · ${p.name}",
+                subtitle = "1h/day of presence together",
+                person = p,
+                personId = p.id,
+                actionFilter = "",
+                direction = GoalDirection.AT_LEAST,
+                cadence = GoalCadence.DAILY,
+                targetMinutes = 60L
+            )
+        } else if (idx == 2) {
+            templates += GoalTemplatePreset(
+                label = "Cuddles & care · ${p.name}",
+                subtitle = "1h/day of devoted care",
+                person = p,
+                personId = p.id,
+                actionFilter = "",
+                direction = GoalDirection.AT_LEAST,
+                cadence = GoalCadence.DAILY,
+                targetMinutes = 60L
+            )
+        }
     }
     templates += GoalTemplatePreset(
-        label = "≥ 2h 30m/week · Exercise",
-        subtitle = "WHO weekly physical activity guideline",
+        label = "Weekly Exercise",
+        subtitle = "2.5h/week for energy & health",
+        person = selfPerson,
         personId = selfPerson?.id,
         actionFilter = "Exercise",
         direction = GoalDirection.AT_LEAST,
@@ -837,8 +1273,9 @@ private fun buildSuggestedGoalTemplates(persons: List<PersonDocument>): List<Goa
         targetMinutes = 150L
     )
     templates += GoalTemplatePreset(
-        label = "≤ 9h/day · Work",
-        subtitle = "Protect evening & family boundaries",
+        label = "Protect Evenings",
+        subtitle = "Keep Work under 9h/day",
+        person = selfPerson,
         personId = selfPerson?.id,
         actionFilter = "Work",
         direction = GoalDirection.AT_MOST,
