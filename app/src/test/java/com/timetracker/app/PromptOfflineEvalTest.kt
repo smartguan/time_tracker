@@ -64,6 +64,43 @@ class PromptOfflineEvalTest {
         assertTrue("Prompt must include Cantonese solo work example", samplePrompt.contains("做公司d野"))
         assertTrue("Prompt must include Cantonese buying vs cooking example", samplePrompt.contains("買緊晚餐畀我太太"))
         assertTrue("Prompt must include Cantonese sleep example", samplePrompt.contains("瞓覺"))
+        assertTrue("Prompt must forbid END when ACTIVE ACTIVITIES is empty", samplePrompt.contains("ACTIVE ACTIVITIES is empty"))
+        assertTrue("Prompt must include Cantonese particle 啦 START example", samplePrompt.contains("帶bobby返學啦"))
+    }
+
+    @Test
+    fun offlineFalseEndGuard_preventsEmptyActivesRejectionsAcrossAllStartGoldenCases() = runTest {
+        val golden = loadGoldenJson()
+        val cases = golden.getJSONArray("cases")
+        val adversarialEndTransport = object : com.timetracker.app.domain.LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+                """{"intent":"END","activityPhrase":"test","startTimeIso":"$fixedNow","endTimeIso":"$fixedNow","matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Driving","details":"School","reasoning":"false end"}"""
+        }
+        val engine = LlmSemanticEngine(InMemoryAttentionStore(), adversarialEndTransport)
+
+        var checkedStartCases = 0
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            if (c.getString("expectedIntent") == "START") {
+                checkedStartCases++
+                val input = c.getString("input")
+                val interp = engine.interpretUtterance(
+                    mode = AiEngineMode.CLOUD_FLASH_LITE,
+                    apiKey = "offline",
+                    transcript = input,
+                    activeActivities = emptyList(),
+                    existingPersons = emptyList(),
+                    now = fixedNow,
+                    zoneId = zone,
+                    locale = Locale.US
+                ).getOrThrow()
+                assertTrue(
+                    "START case '${c.getString("id")}' ('$input') with empty actives must coerce false END -> START",
+                    interp.intent == VoiceIntent.START && interp.endEpochMs == null
+                )
+            }
+        }
+        assertTrue("Should verify at least 15 START cases against false-END regression", checkedStartCases >= 15)
     }
 
     @Test

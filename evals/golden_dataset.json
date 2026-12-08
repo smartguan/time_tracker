@@ -216,6 +216,26 @@
       "acceptedActions": ["Eating", "Dining", "Lunch"],
       "forbiddenActions": ["Cooking", "Doing", "General"],
       "detailKeywords": ["lunch", "meal"]
+    },
+    {
+      "id": "cantonese_start_school_particle_la",
+      "audioEval": true,
+      "input": "帶bobby返學啦",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Bobby"],
+      "forbiddenPeople": ["Self", "Bobby & Self"],
+      "acceptedActions": ["Driving", "Commuting", "Taking", "Escorting", "Drop-off", "School Run"],
+      "forbiddenActions": ["Doing", "General"],
+      "detailKeywords": ["school", "drop", "返學"]
+    },
+    {
+      "id": "cantonese_start_sleep_particle_laa",
+      "input": "去瞓覺喇",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Sleeping", "Sleep", "Resting"],
+      "forbiddenActions": ["Doing", "Going", "General"],
+      "detailKeywords": ["sleep", "bed", "rest"]
     }
   ]
 }
