@@ -128,6 +128,7 @@ fun RecordScreen(
             .sortedWith(compareBy<String> { it.equals("Self", ignoreCase = true) }.thenBy { it.lowercase(Locale.ROOT) })
     }
     var editingActivity by remember { mutableStateOf<AttentionActivityDocument?>(null) }
+    var confirmingDiscardActive by remember { mutableStateOf<AttentionActivityDocument?>(null) }
     var showInfoTooltip by remember { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     val locale = Locale.getDefault()
@@ -526,14 +527,14 @@ fun RecordScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Spacer(Modifier.width(2.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     IconButton(
-                                        onClick = { onDeleteActivity(active.id) },
+                                        onClick = { confirmingDiscardActive = active },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
-                                            contentDescription = "Cancel activity",
+                                            contentDescription = "Discard activity",
                                             tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -924,7 +925,13 @@ fun RecordScreen(
                                 android.app.TimePickerDialog(
                                     context,
                                     { _, hourOfDay, minute ->
-                                        val updated = startZdtDraft.withHour(hourOfDay).withMinute(minute).withSecond(0)
+                                        var updated = startZdtDraft.withHour(hourOfDay).withMinute(minute).withSecond(0)
+                                        val nowEpoch = System.currentTimeMillis()
+                                        if (updated.toInstant().toEpochMilli() > nowEpoch + 5 * 60_000L &&
+                                            updated.minusDays(1).toInstant().toEpochMilli() <= nowEpoch + 5 * 60_000L
+                                        ) {
+                                            updated = updated.minusDays(1)
+                                        }
                                         startMsDraft = updated.toInstant().toEpochMilli()
                                     },
                                     startZdtDraft.hour,
@@ -1051,6 +1058,31 @@ fun RecordScreen(
             dismissButton = {
                 TextButton(onClick = { editingActivity = null }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    confirmingDiscardActive?.let { activeToDiscard ->
+        AlertDialog(
+            onDismissRequest = { confirmingDiscardActive = null },
+            title = { Text("Discard Running Activity?") },
+            text = {
+                Text("This will permanently remove \"${formatActivityPath(activeToDiscard)}\" instead of completing it.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteActivity(activeToDiscard.id)
+                        confirmingDiscardActive = null
+                    }
+                ) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDiscardActive = null }) {
+                    Text("Keep Running")
                 }
             }
         )

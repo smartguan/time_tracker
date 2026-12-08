@@ -410,9 +410,24 @@ class LlmSemanticEngine(
         val intent = runCatching { VoiceIntent.valueOf(obj.getString("intent").uppercase(Locale.ROOT)) }
             .getOrDefault(VoiceIntent.START)
 
-        val startMs = parseIsoOrDefault(obj.optString("startTimeIso", ""), localizedNow.toInstant().toEpochMilli())
+        val nowMs = localizedNow.toInstant().toEpochMilli()
+        var startMs = parseIsoOrDefault(obj.optString("startTimeIso", ""), nowMs)
         val endIso = if (obj.isNull("endTimeIso")) "" else obj.optString("endTimeIso", "")
-        val endMs = if (endIso.isNotBlank()) parseIsoOrDefault(endIso, localizedNow.toInstant().toEpochMilli()) else null
+        var endMs = if (endIso.isNotBlank()) parseIsoOrDefault(endIso, nowMs) else null
+
+        // Guard against midnight-wrap future dates (e.g., at 2:05 AM logging "11:30 PM - 2:00 AM"
+        // where the LLM accidentally picks today 11:30 PM instead of yesterday 11:30 PM).
+        val tenMinMs = 10 * 60_000L
+        val oneDayMs = 24 * 60 * 60_000L
+        if (startMs > nowMs + tenMinMs && (startMs - oneDayMs) <= nowMs + tenMinMs) {
+            startMs -= oneDayMs
+            if (endMs != null && endMs > nowMs + tenMinMs) {
+                endMs -= oneDayMs
+            }
+        }
+        if (endMs != null && endMs < startMs && (endMs + oneDayMs) <= nowMs + tenMinMs) {
+            endMs += oneDayMs
+        }
 
         val matchedActiveId = when {
             !obj.isNull("matchedActiveActivityId") -> obj.optString("matchedActiveActivityId").takeIf { it.isNotBlank() && it != "null" }
@@ -458,6 +473,53 @@ class LlmSemanticEngine(
             )
         )
         return interpretation
+    }
+
+    /**
+     * Local offline fallback when Cloud/Nano AI fails (e.g. user locks screen immediately
+     * after speaking "瞓覺" / "sleep", or network drops). Guarantees the user's entry is
+     * never silently lost.
+     */
+    fun buildOfflineFallbackStart(
+        rawTranscript: String,
+        existingPersons: List<PersonDocument>,
+        capturedAtMs: Long
+    ): LlmInterpretation {
+        val cleaned = rawTranscript.trim()
+        val lower = cleaned.lowercase(Locale.ROOT)
+        val matchedPeople = existingPersons
+            .filter { p ->
+                !p.relationshipToUser.equals("Self", ignoreCase = true) && (
+                    lower.contains(p.name.lowercase(Locale.ROOT)) ||
+                        p.aliases.any { alias -> alias.length >= 2 && lower.contains(alias.lowercase(Locale.ROOT)) }
+                    )
+            }
+            .map { it.name }
+            .ifEmpty { listOf("Self") }
+
+        val (actionType, details) = when {
+            listOf("瞓", "睡", "sleep", "nap", "bed").any { lower.contains(it) } -> "Sleeping" to "Sleep"
+            listOf("奶", "feed", "milk", "餵").any { lower.contains(it) } -> "Feeding" to "Milk"
+            listOf("食", "eat", "breakfast", "lunch", "dinner").any { lower.contains(it) } -> "Eating" to cleaned.take(28)
+            listOf("玩", "play", "lego", "minecraft").any { lower.contains(it) } -> "Playing" to cleaned.take(28)
+            listOf("廁所", "屙", "restroom", "toilet").any { lower.contains(it) } -> "Restroom" to "Restroom"
+            listOf("工", "work", "meeting", "code", "coding").any { lower.contains(it) } -> "Work" to cleaned.take(28)
+            else -> "Activity" to cleaned.take(28).ifBlank { "Activity" }
+        }
+
+        return LlmInterpretation(
+            intent = VoiceIntent.START,
+            activityPhrase = cleaned,
+            startEpochMs = capturedAtMs,
+            endEpochMs = null,
+            matchedActiveActivityId = null,
+            people = matchedPeople,
+            actionType = actionType,
+            details = details,
+            reasoning = "Saved locally via offline fallback because AI was unreachable.",
+            rawLlmJson = "{}",
+            transcript = cleaned
+        )
     }
 
     /**

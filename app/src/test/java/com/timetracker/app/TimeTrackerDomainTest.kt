@@ -652,4 +652,57 @@ class TimeTrackerDomainTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun midnightWrapAndOfflineFallback_preservesSleepEntryAndFixesFutureDate() = runTest {
+        val store = InMemoryAttentionStore()
+        // At 02:05 AM on Dec 8, LLM accidentally returns 2026-12-08T23:30:00 (future) instead of Dec 7 23:30
+        val twoAmDec8 = ZonedDateTime.of(2026, 12, 8, 2, 5, 0, 0, testZone)
+        val buggyFutureJson = """
+            {
+              "intent": "COMPLETE_RANGE",
+              "activityPhrase": "sleeping",
+              "startTimeIso": "2026-12-08T23:30:00-08:00",
+              "endTimeIso": "2026-12-09T02:00:00-08:00",
+              "matchedActiveActivityId": null,
+              "people": ["Self"],
+              "actionType": "Sleeping",
+              "details": "Sleep",
+              "reasoning": "Slept from 11:30 PM to 2:00 AM"
+            }
+        """.trimIndent()
+        val engine = LlmSemanticEngine(
+            store = store,
+            transport = object : LlmTransport {
+                override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = buggyFutureJson
+            }
+        )
+        val interp = engine.interpretUtterance(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
+            apiKey = "test",
+            transcript = "瞓覺",
+            activeActivities = emptyList(),
+            existingPersons = emptyList(),
+            now = twoAmDec8,
+            zoneId = testZone
+        ).getOrThrow()
+
+        val startZdt = java.time.Instant.ofEpochMilli(interp.startEpochMs).atZone(testZone)
+        val endZdt = java.time.Instant.ofEpochMilli(interp.endEpochMs!!).atZone(testZone)
+        assertEquals(7, startZdt.dayOfMonth)
+        assertEquals(23, startZdt.hour)
+        assertEquals(8, endZdt.dayOfMonth)
+        assertEquals(2, endZdt.hour)
+
+        // Verify offline fallback classifies Cantonese/Mandarin sleep cleanly without losing the entry
+        val fallback = engine.buildOfflineFallbackStart(
+            rawTranscript = "瞓覺",
+            existingPersons = listOf(PersonDocument(id = "p-self", name = "Seth", relationshipToUser = "Self")),
+            capturedAtMs = twoAmDec8.toInstant().toEpochMilli()
+        )
+        assertEquals(VoiceIntent.START, fallback.intent)
+        assertEquals("Sleeping", fallback.actionType)
+        assertEquals("Sleep", fallback.details)
+        assertEquals(listOf("Self"), fallback.people)
+    }
 }

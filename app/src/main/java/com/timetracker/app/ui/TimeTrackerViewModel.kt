@@ -358,7 +358,8 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        viewModelScope.launch {
+        val capturedAtMs = System.currentTimeMillis()
+        app.appScope.launch {
             _recordState.update {
                 it.copy(
                     isListening = false,
@@ -380,6 +381,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                 transcript = cleaned,
                 activeActivities = actives,
                 existingPersons = persons,
+                now = Instant.ofEpochMilli(capturedAtMs).atZone(zone),
                 zoneId = zone,
                 locale = locale
             )
@@ -402,12 +404,30 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 },
                 onFailure = { ex ->
-                    _recordState.update {
-                        it.copy(
-                            isProcessingLlm = false,
-                            statusMessage = null,
-                            errorMessage = ex.message ?: "LLM understanding failed."
+                    val lower = cleaned.lowercase(Locale.ROOT)
+                    val looksLikeStopCommand = actives.isNotEmpty() && listOf("done", "stop", "finish", "完", "搞掂", "到咗").any { lower.contains(it) }
+                    if (!looksLikeStopCommand) {
+                        val fallback = app.semanticEngine.buildOfflineFallbackStart(cleaned, persons, capturedAtMs)
+                        handleStart(cleaned, fallback, zone)
+                        logger.warn(
+                            "Record",
+                            "AI failed; saved activity via offline fallback so entry was not lost",
+                            mapOf("raw" to cleaned, "error" to (ex.message ?: "unknown"))
                         )
+                        _recordState.update {
+                            it.copy(
+                                statusMessage = "Started (offline fallback): ${fallback.displayPath}",
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _recordState.update {
+                            it.copy(
+                                isProcessingLlm = false,
+                                statusMessage = null,
+                                errorMessage = ex.message ?: "LLM understanding failed."
+                            )
+                        }
                     }
                 }
             )

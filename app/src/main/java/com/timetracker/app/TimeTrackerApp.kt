@@ -6,9 +6,14 @@ import com.timetracker.app.data.local.JsonFileAttentionStore
 import com.timetracker.app.domain.LlmSemanticEngine
 import com.timetracker.app.domain.RecommendationEngine
 import com.timetracker.app.logging.AppLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 class TimeTrackerApp : Application() {
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     lateinit var store: AttentionStore
         private set
     lateinit var logger: AppLogger
