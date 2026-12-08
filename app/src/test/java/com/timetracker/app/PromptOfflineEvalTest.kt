@@ -66,6 +66,8 @@ class PromptOfflineEvalTest {
         assertTrue("Prompt must include Cantonese sleep example", samplePrompt.contains("瞓覺"))
         assertTrue("Prompt must forbid END when ACTIVE ACTIVITIES is empty", samplePrompt.contains("ACTIVE ACTIVITIES is empty"))
         assertTrue("Prompt must include Cantonese particle 啦 START example", samplePrompt.contains("帶bobby返學啦"))
+        assertTrue("Prompt must enforce English translation for parsed fields", samplePrompt.contains("ALWAYS translate") && samplePrompt.contains("NEVER leave non-English"))
+        assertTrue("Prompt must include dentist translation example", samplePrompt.contains("去看牙醫") && samplePrompt.contains("Dentist"))
     }
 
     @Test
@@ -184,6 +186,9 @@ class PromptOfflineEvalTest {
                     caseErrors += "detail='${interp.details}' missing any of $keywords"
                 }
             }
+            if (containsCjk(interp.actionType) || containsCjk(interp.details)) {
+                caseErrors += "parsed fields must be English (action='${interp.actionType}', details='${interp.details}')"
+            }
             if (c.has("expectedMatchedActiveEntryId")) {
                 val expActive = c.getLong("expectedMatchedActiveEntryId").toString()
                 if (interp.matchedActiveActivityId != expActive) {
@@ -208,6 +213,9 @@ class PromptOfflineEvalTest {
             passRate >= minPassRate
         )
     }
+
+    private fun containsCjk(text: String): Boolean =
+        text.any { ch -> Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN }
 
     private fun jsonStringList(obj: JSONObject, key: String): List<String> {
         val arr = obj.getJSONArray(key)

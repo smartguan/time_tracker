@@ -236,6 +236,15 @@
       "acceptedActions": ["Sleeping", "Sleep", "Resting"],
       "forbiddenActions": ["Doing", "Going", "General"],
       "detailKeywords": ["sleep", "bed", "rest"]
+    },
+    {
+      "id": "cantonese_dentist_english_translation",
+      "input": "去看牙醫",
+      "expectedIntent": "START",
+      "acceptedPeople": ["Self"],
+      "acceptedActions": ["Medical", "Dental", "Health", "Appointment", "Visiting"],
+      "forbiddenActions": ["Doing", "Going", "General"],
+      "detailKeywords": ["dentist", "dental"]
     }
   ]
 }

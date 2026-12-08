@@ -362,12 +362,13 @@ class LlmSemanticEngine(
             {"intent":"START|END|COMPLETE_RANGE","activityPhrase":"","startTimeIso":"ISO-8601","endTimeIso":null,"matchedActiveActivityId":null,"people":["..."],"actionType":"","details":"","reasoning":"<=6 words"}
 
             RULES:
+            - LANGUAGE: ALWAYS translate and output `actionType`, `details`, `activityPhrase`, and any new `people` names in concise English (NEVER leave non-English/Chinese characters in `actionType` or `details`; raw utterance is stored separately).
             - people: ALL recipients of attention. Reuse KNOWN PERSONS name when name or alias matches.
               * SOLO / IMPLICIT SELF: No other person mentioned ("brushing teeth","去廁所","瞓覺","做公司d野") -> ["Self"].
               * With another person ("Playing Minecraft with Bobby","買緊晚餐畀我太太"): ALWAYS EXCLUDE "Self" -> ["Bobby"],["Wife"].
               * EXPLICIT SELF + OTHERS: Only include "Self" with others when explicitly stated ("for myself and Bobby","畀我同Bobby") -> ["Bobby","Self"].
-            - actionType (1-2 words, exact action): NEVER use empty filler verbs ("Doing","Making","Going","Having") or substitute actions (buying!="Cooking", solo sleep="Sleeping"). NEVER use vague labels ("General","Other","Misc").
-            - details: Short specific detail (1-4 words).
+            - actionType (1-2 words, exact English action, Title Case): NEVER use empty filler verbs ("Doing","Making","Going","Having") or substitute actions (buying!="Cooking", solo sleep="Sleeping"). NEVER use vague labels ("General","Other","Misc").
+            - details: Short specific English detail (1-4 words, capitalized, e.g. "Dentist", "School", "Ball pit").
             - intent:
               * END: ONLY when ACTIVE ACTIVITIES is non-empty! Explicit stop ("done","stop","finished","玩完","搞掂","買完") OR Natural completion/outcome signals: arrival ("到咗","arrived","parked","返到屋企") ends Driving/Commuting; "瞓咗喇"/"fell asleep" ends Sleeping/Soothing; "煮好喇"/"食完" ends Cooking/Eating. Match against ACTIVE ACTIVITIES (even with ASR typos like "呢個靚" for Legoland) and set matchedActiveActivityId to the exact "id" and endTimeIso="$localizedNow".
               * COMPLETE_RANGE: both start+end times or explicit completed duration stated.
@@ -376,6 +377,7 @@ class LlmSemanticEngine(
             EXAMPLES:
             "我同Bobby去波波池玩" -> START | ["Bobby"] | Playing | Ball pit
             "帶bobby返學啦" -> START | ["Bobby"] | Driving | School
+            "去看牙醫" -> START | ["Self"] | Medical | Dentist
             "Cooking breakfast for myself and Bobby" -> START | ["Bobby","Self"] | Cooking | Breakfast
             "買緊晚餐畀我太太" -> START | ["Wife"] | Buying | Dinner
             "瞓覺" -> START | ["Self"] | Sleeping | Sleep
@@ -538,16 +540,22 @@ class LlmSemanticEngine(
             .ifEmpty { listOf("Self") }
 
         val (actionType, details) = when {
+            listOf("牙醫", "dentist", "dental").any { lower.contains(it) } -> "Medical" to "Dentist"
+            listOf("醫生", "診所", "醫院", "doctor", "clinic", "hospital").any { lower.contains(it) } -> "Medical" to "Doctor visit"
+            listOf("返學", "放學", "school").any { lower.contains(it) } -> "Driving" to "School"
             listOf("刷牙", "擦牙", "brush", "teeth").any { lower.contains(it) } -> "Brushing" to "Teeth"
             listOf("沖涼", "洗澡", "shower", "bath").any { lower.contains(it) } -> "Showering" to "Shower"
             listOf("瞓", "睡", "sleep", "nap", "bed").any { lower.contains(it) } -> "Sleeping" to "Sleep"
             listOf("奶", "feed", "milk", "餵").any { lower.contains(it) } -> "Feeding" to "Milk"
-            listOf("煮", "cook", "整飯").any { lower.contains(it) } -> "Cooking" to cleaned.take(28)
-            listOf("食", "eat", "breakfast", "lunch", "dinner").any { lower.contains(it) } -> "Eating" to cleaned.take(28)
-            listOf("玩", "play", "lego", "minecraft").any { lower.contains(it) } -> "Playing" to cleaned.take(28)
+            listOf("煮", "cook", "整飯").any { lower.contains(it) } -> "Cooking" to "Meal"
+            listOf("早餐", "breakfast").any { lower.contains(it) } -> "Eating" to "Breakfast"
+            listOf("午餐", "lunch").any { lower.contains(it) } -> "Eating" to "Lunch"
+            listOf("晚餐", "dinner").any { lower.contains(it) } -> "Eating" to "Dinner"
+            listOf("食", "eat").any { lower.contains(it) } -> "Eating" to "Meal"
+            listOf("玩", "play", "lego", "minecraft").any { lower.contains(it) } -> "Playing" to "Playtime"
             listOf("廁所", "屙", "restroom", "toilet").any { lower.contains(it) } -> "Restroom" to "Restroom"
-            listOf("揸車", "開車", "drive", "driving").any { lower.contains(it) } -> "Driving" to cleaned.take(28)
-            listOf("工", "work", "meeting", "code", "coding").any { lower.contains(it) } -> "Work" to cleaned.take(28)
+            listOf("揸車", "開車", "drive", "driving").any { lower.contains(it) } -> "Driving" to "Drive"
+            listOf("工", "work", "meeting", "code", "coding").any { lower.contains(it) } -> "Work" to "Work tasks"
             else -> "Activity" to cleaned.take(28).ifBlank { "Activity" }
         }
 
@@ -656,7 +664,12 @@ class LlmSemanticEngine(
     private fun cleanLabel(raw: String, fallback: String): String {
         val trimmed = raw.trim()
         val forbidden = setOf("general", "general activity", "other", "misc", "unknown", "")
-        return if (trimmed.lowercase(Locale.ROOT) in forbidden) fallback else trimmed
+        val resolved = if (trimmed.lowercase(Locale.ROOT) in forbidden) fallback else trimmed
+        return if (resolved.isNotEmpty() && resolved[0] in 'a'..'z') {
+            resolved[0].uppercaseChar() + resolved.substring(1)
+        } else {
+            resolved
+        }
     }
 
     private fun parseIsoOrDefault(iso: String, fallbackMs: Long): Long {
