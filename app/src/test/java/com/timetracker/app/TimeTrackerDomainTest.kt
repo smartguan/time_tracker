@@ -741,4 +741,38 @@ class TimeTrackerDomainTest {
         assertEquals(4.50, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-3.8-flash", 1_000_000, 1_000_000), 1e-6)
         assertEquals(9.00, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-4-hydrogen", 1_000_000, 1_000_000), 1e-6)
     }
+
+    @Test
+    fun emptyActives_coercesFalseEndToStartButPreservesBareStopCommand() = runTest {
+        val store = InMemoryAttentionStore()
+        val falseEndTransport = object : LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+                """{"intent":"END","activityPhrase":"taking Bobby to school","startTimeIso":"2026-11-28T15:00:00-08:00","endTimeIso":"2026-11-28T15:00:00-08:00","matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Driving","details":"School","reasoning":"end particle"}"""
+        }
+        val engine = LlmSemanticEngine(store, falseEndTransport)
+
+        val schoolStart = engine.interpretUtterance(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
+            apiKey = "test",
+            transcript = "帶bobby返學啦",
+            activeActivities = emptyList(),
+            existingPersons = listOf(PersonDocument(id = "p-bobby", name = "Bobby", relationshipToUser = "Son")),
+            now = fixedNow,
+            zoneId = testZone
+        ).getOrThrow()
+        assertEquals(VoiceIntent.START, schoolStart.intent)
+        assertEquals(null, schoolStart.endEpochMs)
+        assertEquals("Driving", schoolStart.actionType)
+
+        val bareDone = engine.interpretUtterance(
+            mode = AiEngineMode.CLOUD_FLASH_LITE,
+            apiKey = "test",
+            transcript = "done",
+            activeActivities = emptyList(),
+            existingPersons = emptyList(),
+            now = fixedNow,
+            zoneId = testZone
+        ).getOrThrow()
+        assertEquals(VoiceIntent.END, bareDone.intent)
+    }
 }

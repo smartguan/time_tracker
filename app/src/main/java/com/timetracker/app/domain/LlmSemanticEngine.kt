@@ -369,12 +369,13 @@ class LlmSemanticEngine(
             - actionType (1-2 words, exact action): NEVER use empty filler verbs ("Doing","Making","Going","Having") or substitute actions (buying!="Cooking", solo sleep="Sleeping"). NEVER use vague labels ("General","Other","Misc").
             - details: Short specific detail (1-4 words).
             - intent:
-              * END: explicit stop ("done","stop","finished","玩完","搞掂","買完") OR Natural completion/outcome signals: arrival ("到咗","arrived","parked","返到屋企") ends Driving/Commuting; "瞓咗喇"/"fell asleep" ends Sleeping/Soothing; "煮好喇"/"食完" ends Cooking/Eating. Match against ACTIVE ACTIVITIES (even with ASR typos like "呢個靚" for Legoland) and set matchedActiveActivityId to the exact "id" and endTimeIso="$localizedNow".
+              * END: ONLY when ACTIVE ACTIVITIES is non-empty! Explicit stop ("done","stop","finished","玩完","搞掂","買完") OR Natural completion/outcome signals: arrival ("到咗","arrived","parked","返到屋企") ends Driving/Commuting; "瞓咗喇"/"fell asleep" ends Sleeping/Soothing; "煮好喇"/"食完" ends Cooking/Eating. Match against ACTIVE ACTIVITIES (even with ASR typos like "呢個靚" for Legoland) and set matchedActiveActivityId to the exact "id" and endTimeIso="$localizedNow".
               * COMPLETE_RANGE: both start+end times or explicit completed duration stated.
-              * START: default (startTimeIso="$localizedNow", endTimeIso=null).
+              * START: default (startTimeIso="$localizedNow", endTimeIso=null). If ACTIVE ACTIVITIES is empty ([]), NEVER output END—Cantonese "啦"/"喇" starting an action ("帶bobby返學啦") is START.
 
             EXAMPLES:
             "我同Bobby去波波池玩" -> START | ["Bobby"] | Playing | Ball pit
+            "帶bobby返學啦" -> START | ["Bobby"] | Driving | School
             "Cooking breakfast for myself and Bobby" -> START | ["Bobby","Self"] | Cooking | Breakfast
             "買緊晚餐畀我太太" -> START | ["Wife"] | Buying | Dinner
             "瞓覺" -> START | ["Self"] | Sleeping | Sleep
@@ -411,11 +412,31 @@ class LlmSemanticEngine(
 
         return runCatching {
             val callResult = transport.generateJsonWithMetrics(mode, apiKey, prompt)
-            parseInterpretationJson(callResult.jsonText, fallbackTranscript = cleaned, localizedNow = localizedNow)
+            val parsed = parseInterpretationJson(callResult.jsonText, fallbackTranscript = cleaned, localizedNow = localizedNow)
                 .copy(callMetrics = callResult)
+
+            // Guard: when NO active activities are running, an LLM false-END (e.g. Cantonese "帶bobby返學啦")
+            // should start the activity instead of failing with "No active activity in progress to end",
+            // unless the user only spoke a bare stop word like "done" or "stop".
+            if (activeActivities.isEmpty() && parsed.intent == VoiceIntent.END && !isBareStopUtterance(cleaned)) {
+                logger.info("LlmEngine", "Coerced false END to START because no active activities are running", mapOf("raw" to cleaned))
+                parsed.copy(
+                    intent = VoiceIntent.START,
+                    startEpochMs = localizedNow.toInstant().toEpochMilli(),
+                    endEpochMs = null,
+                    matchedActiveActivityId = null
+                )
+            } else {
+                parsed
+            }
         }.onFailure { ex ->
             logger.error("LlmEngine", "LLM semantic interpretation failed", ex, mapOf("raw" to cleaned))
         }
+    }
+
+    private fun isBareStopUtterance(raw: String): Boolean {
+        val norm = raw.trim().lowercase(Locale.ROOT).trimEnd('.', '!', '?', '。', '！', '啦', '喇')
+        return norm in setOf("done", "stop", "finished", "end", "complete", "completed", "完", "完咗", "搞掂", "結束", "完成")
     }
 
     private fun parseInterpretationJson(
