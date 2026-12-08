@@ -129,10 +129,10 @@ class OnDeviceGeminiNanoTransport(
 }
 
 class GeminiHttpTransport : LlmTransport {
-    // Rotate across multiple free-tier Gemini models if one hits its per-model RPD/RPM quota (HTTP 429)
+    // Prefer gemini-3.1-flash-lite ($0.25/$1.50 per 1M) first for lowest cost; rotate on HTTP 429/503/404
     private val modelCandidates = listOf(
-        "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
         "gemini-4-hydrogen"
@@ -358,46 +358,35 @@ class LlmSemanticEngine(
         }
 
         return """
-            You are the semantic classifier for "Attention Tracker".
-            The user speaks Cantonese, English, Mandarin, or mixed languages.
+            Classify Attention Tracker voice input (Cantonese/English/Mandarin/mixed) into ONE JSON object:
+            {"intent":"START|END|COMPLETE_RANGE","activityPhrase":"","startTimeIso":"ISO-8601","endTimeIso":null,"matchedActiveActivityId":null,"people":["..."],"actionType":"","details":"","reasoning":"<=6 words"}
 
-            Extract structured fields for the user's attention activity:
-            - people: JSON array of ALL people who RECEIVE the attention (e.g. ["Self"], ["Bobby"], ["Bobby", "Self"], ["Wife"]).
-              * SOLO / IMPLICIT SELF: When NO other person is mentioned (e.g. "brushing teeth", "去廁所", "瞓覺", "做公司d野", coding, exercise), output ["Self"].
-              * EXCLUDE SELF BY DEFAULT WITH OTHERS: When another person is mentioned (e.g. "Playing Minecraft with Bobby", "我同Bobby去波波池玩", "買緊晚餐畀我太太"), ALWAYS EXCLUDE "Self" and output ONLY the other person(s) (e.g. ["Bobby"], ["Wife"]).
-              * EXPLICIT SELF + OTHERS: ONLY include "Self" alongside another person when the user EXPLICITLY says the activity is also for themselves (e.g. "for myself and Bobby", "for me and Bobby", "畀我同Bobby") -> ["Bobby", "Self"].
-              * Reuse existing person names from KNOWN PERSONS when a name or alias matches (e.g. if "barbie" is an alias for "Bobby", output "Bobby").
-            - actionType: The EXACT meaningful core action (1-2 words, e.g. "Work", "Playing", "Buying", "Cooking", "Sleeping", "Feeding", "Coding", "Walking").
-              * Stay faithful to what the user actually did—NEVER substitute a different action (buying food is "Buying", NOT "Cooking"; sleeping yourself is "Sleeping", NOT "Sleep Soothing").
-              * NEVER use empty filler verbs like "Doing", "Making", "Going", or "Having" (e.g. "做公司d野" is "Work", NOT "Doing"; "去廁所" is "Restroom", NOT "Going").
-            - details: SHORT specific detail (1-4 words, e.g. "Company tasks", "Ball pit", "Breakfast", "Dinner", "Sleep").
-
-            STRICT RULES:
-            - NEVER use vague labels like "General", "General Activity", "Other", or "Misc".
-            - Determine intent:
-              - "END" if stopping, finishing, OR reaching the natural completion/outcome of an active session:
-                * Explicit stop words: "done", "stop", "finished", "done playing minecraft", "玩完", "搞掂", "買完晚餐".
-                * Natural completion/outcome signals: arriving at a destination ("到咗", "arrived", "we're here", "parked", "返到屋企") ENDS an active Driving/Commuting/Going session (NEVER start a new "Arriving" activity!); falling asleep ("瞓咗喇", "fell asleep") ENDS an active Sleeping/Soothing session; finishing food/cooking ("煮好喇", "食完") ENDS Cooking/Eating.
-                * Even if voice ASR slightly mishears a place/name (e.g. "呢個靚" for "Legoland"), match it against ACTIVE ACTIVITIES and set matchedActiveActivityId to the EXACT string "id" of the matching active session.
-              - "COMPLETE_RANGE" if BOTH start and end times or a completed duration are explicitly stated.
-              - "START" otherwise (default for on-the-spot recording).
+            RULES:
+            - people: ALL recipients of attention. Reuse KNOWN PERSONS name when name or alias matches.
+              * SOLO / IMPLICIT SELF: No other person mentioned ("brushing teeth","去廁所","瞓覺","做公司d野") -> ["Self"].
+              * With another person ("Playing Minecraft with Bobby","買緊晚餐畀我太太"): ALWAYS EXCLUDE "Self" -> ["Bobby"],["Wife"].
+              * EXPLICIT SELF + OTHERS: Only include "Self" with others when explicitly stated ("for myself and Bobby","畀我同Bobby") -> ["Bobby","Self"].
+            - actionType (1-2 words, exact action): NEVER use empty filler verbs ("Doing","Making","Going","Having") or substitute actions (buying!="Cooking", solo sleep="Sleeping"). NEVER use vague labels ("General","Other","Misc").
+            - details: Short specific detail (1-4 words).
+            - intent:
+              * END: explicit stop ("done","stop","finished","玩完","搞掂","買完") OR Natural completion/outcome signals: arrival ("到咗","arrived","parked","返到屋企") ends Driving/Commuting; "瞓咗喇"/"fell asleep" ends Sleeping/Soothing; "煮好喇"/"食完" ends Cooking/Eating. Match against ACTIVE ACTIVITIES (even with ASR typos like "呢個靚" for Legoland) and set matchedActiveActivityId to the exact "id" and endTimeIso="$localizedNow".
+              * COMPLETE_RANGE: both start+end times or explicit completed duration stated.
+              * START: default (startTimeIso="$localizedNow", endTimeIso=null).
 
             EXAMPLES:
-            Input: "我同Bobby去波波池玩" -> {"intent":"START","activityPhrase":"play in ball pit with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Playing","details":"Ball pit","reasoning":"Playing with Bobby; exclude Self because Self is not explicitly targeted."}
-            Input: "Playing Minecraft with Bobby" -> {"intent":"START","activityPhrase":"playing Minecraft with Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby"],"actionType":"Playing","details":"Minecraft","reasoning":"Attention is for Bobby only; exclude Self."}
-            Input: "Cooking breakfast for myself and Bobby" -> {"intent":"START","activityPhrase":"cooking breakfast for myself and Bobby","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Bobby","Self"],"actionType":"Cooking","details":"Breakfast","reasoning":"Explicitly targets both myself and Bobby."}
-            Input: "買緊晚餐畀我太太" -> {"intent":"START","activityPhrase":"buying dinner for wife","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Wife"],"actionType":"Buying","details":"Dinner","reasoning":"Buying dinner for wife, not cooking."}
-            Input: "瞓覺" -> {"intent":"START","activityPhrase":"sleeping","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Sleeping","details":"Sleep","reasoning":"Implicit solo activity; no other person mentioned."}
-            Input: "做公司d野" -> {"intent":"START","activityPhrase":"company work","startTimeIso":"$localizedNow","endTimeIso":null,"matchedActiveActivityId":null,"people":["Self"],"actionType":"Work","details":"Company tasks","reasoning":"Solo company work belongs under Self -> Work."}
-            Input (when ACTIVE ACTIVITIES has id="act-3" Bobby Playing Minecraft): "Done playing Minecraft" -> {"intent":"END","activityPhrase":"Minecraft","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveActivityId":"act-3","people":["Bobby"],"actionType":"Playing","details":"Minecraft","reasoning":"Matches active activity id=act-3 for Minecraft."}
-            Input (when ACTIVE ACTIVITIES has id="act-4" Bobby Driving Legoland): "我哋到咗Legoland啦" -> {"intent":"END","activityPhrase":"arrived at Legoland","startTimeIso":"$localizedNow","endTimeIso":"$localizedNow","matchedActiveActivityId":"act-4","people":["Bobby"],"actionType":"Driving","details":"Legoland","reasoning":"Arriving at destination completes active Driving session id=act-4."}
+            "我同Bobby去波波池玩" -> START | ["Bobby"] | Playing | Ball pit
+            "Cooking breakfast for myself and Bobby" -> START | ["Bobby","Self"] | Cooking | Breakfast
+            "買緊晚餐畀我太太" -> START | ["Wife"] | Buying | Dinner
+            "瞓覺" -> START | ["Self"] | Sleeping | Sleep
+            "做公司d野" -> START | ["Self"] | Work | Company tasks
+            (active id="act-3" Bobby Playing Minecraft) "Done playing Minecraft" -> END | matchedActiveActivityId="act-3" | ["Bobby"] | Playing | Minecraft
+            (active id="act-4" Bobby Driving Legoland) "我哋到咗Legoland啦" -> END | matchedActiveActivityId="act-4" | ["Bobby"] | Driving | Legoland
 
-            NOW: $localizedNow (Zone: ${zoneId.id}, Locale: ${locale.toLanguageTag()})
+            NOW: $localizedNow (${zoneId.id}, ${locale.toLanguageTag()})
             ACTIVE ACTIVITIES: $activeJson
             KNOWN PERSONS: $personsJson
-            USER INPUT: "$cleaned"
-
-            Reply with ONLY one valid JSON object matching the example schema.
+            INPUT: "$cleaned"
+            Output ONLY valid JSON.
         """.trimIndent()
     }
 

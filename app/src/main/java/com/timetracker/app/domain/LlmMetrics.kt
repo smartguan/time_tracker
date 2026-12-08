@@ -23,24 +23,39 @@ data class LlmCallResult(
 }
 
 /**
- * Estimates LLM API cost in USD.
- * - On-Device Gemini Nano: $0.00 (local inference).
- * - Cloud Gemini Flash-Lite: $0.10 / 1M input tokens, $0.40 / 1M output tokens.
+ * Estimates LLM API cost in USD using published 2026 Gemini API Standard rates (per 1M tokens):
+ * - On-Device Gemini Nano: $0.00 (local inference)
+ * - gemini-3.1-flash-lite: $0.25 input / $1.50 output
+ * - gemini-3.5-flash-lite: $0.30 input / $2.50 output
+ * - gemini-3.8-flash / gemini-3.6-flash: $0.75 input / $3.75 output
+ * - gemini-4-hydrogen: $1.50 input / $7.50 output
+ * - gemini-2.5-flash-lite: $0.10 input / $0.40 output
  */
 object LlmPricing {
-    private const val FLASH_LITE_INPUT_PER_MILLION = 0.10
-    private const val FLASH_LITE_OUTPUT_PER_MILLION = 0.40
+    private const val DEFAULT_CLOUD_INPUT_PER_MILLION = 0.25
+    private const val DEFAULT_CLOUD_OUTPUT_PER_MILLION = 1.50
 
     fun estimateCostUsd(mode: AiEngineMode, inputTokens: Int, outputTokens: Int): Double {
         if (mode == AiEngineMode.ON_DEVICE_NANO) return 0.0
-        val inCost = (inputTokens.coerceAtLeast(0) / 1_000_000.0) * FLASH_LITE_INPUT_PER_MILLION
-        val outCost = (outputTokens.coerceAtLeast(0) / 1_000_000.0) * FLASH_LITE_OUTPUT_PER_MILLION
+        val inCost = (inputTokens.coerceAtLeast(0) / 1_000_000.0) * DEFAULT_CLOUD_INPUT_PER_MILLION
+        val outCost = (outputTokens.coerceAtLeast(0) / 1_000_000.0) * DEFAULT_CLOUD_OUTPUT_PER_MILLION
         return inCost + outCost
     }
 
     fun estimateCostUsdForModel(modelName: String, inputTokens: Int, outputTokens: Int): Double {
-        if (modelName.contains("nano", ignoreCase = true)) return 0.0
-        return estimateCostUsd(AiEngineMode.CLOUD_FLASH_LITE, inputTokens, outputTokens)
+        val m = modelName.lowercase(Locale.ROOT)
+        if (m.contains("nano")) return 0.0
+        val (inPerM, outPerM) = when {
+            m.contains("3.1-flash-lite") -> 0.25 to 1.50
+            m.contains("3.5-flash-lite") -> 0.30 to 2.50
+            m.contains("2.5-flash-lite") -> 0.10 to 0.40
+            m.contains("3.8-flash") || m.contains("3.6-flash") -> 0.75 to 3.75
+            m.contains("4-hydrogen") -> 1.50 to 7.50
+            else -> DEFAULT_CLOUD_INPUT_PER_MILLION to DEFAULT_CLOUD_OUTPUT_PER_MILLION
+        }
+        val inCost = (inputTokens.coerceAtLeast(0) / 1_000_000.0) * inPerM
+        val outCost = (outputTokens.coerceAtLeast(0) / 1_000_000.0) * outPerM
+        return inCost + outCost
     }
 
     fun formatUsd(amount: Double): String = when {

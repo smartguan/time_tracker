@@ -732,4 +732,13 @@ class TimeTrackerDomainTest {
         val result = hybrid.generateJsonWithMetrics(AiEngineMode.CLOUD_FLASH_LITE, "test-key", "刷牙")
         assertTrue(result.jsonText.contains("Brushing"))
     }
+
+    @Test
+    fun llmPricing_usesAccurate2026PerModelRates() {
+        assertEquals(0.0, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-nano", 1_000_000, 1_000_000), 1e-9)
+        assertEquals(1.75, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-3.1-flash-lite", 1_000_000, 1_000_000), 1e-6)
+        assertEquals(2.80, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-3.5-flash-lite", 1_000_000, 1_000_000), 1e-6)
+        assertEquals(4.50, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-3.8-flash", 1_000_000, 1_000_000), 1e-6)
+        assertEquals(9.00, com.timetracker.app.domain.LlmPricing.estimateCostUsdForModel("gemini-4-hydrogen", 1_000_000, 1_000_000), 1e-6)
+    }
 }
