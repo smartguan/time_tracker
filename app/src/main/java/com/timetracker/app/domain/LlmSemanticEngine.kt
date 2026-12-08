@@ -129,7 +129,14 @@ class OnDeviceGeminiNanoTransport(
 }
 
 class GeminiHttpTransport : LlmTransport {
-    private val modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+    // Rotate across multiple free-tier Gemini models if one hits its per-model RPD/RPM quota (HTTP 429)
+    private val modelCandidates = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-4-hydrogen"
+    )
 
     override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
         generateJsonWithMetrics(mode, apiKey, prompt).jsonText
@@ -142,80 +149,88 @@ class GeminiHttpTransport : LlmTransport {
         val startTs = System.currentTimeMillis()
         val contentParts = JSONArray().put(JSONObject().put("text", prompt))
         var lastError: Exception? = null
-        for (attempt in 0 until 2) {
-            if (attempt > 0) Thread.sleep(2000L)
-            for (modelId in modelCandidates) {
-                try {
-                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("x-goog-api-key", apiKey.trim())
-                        connectTimeout = 10_000
-                        readTimeout = 30_000
-                        doOutput = true
-                    }
+        var sawQuotaError = false
 
-                    val requestBody = JSONObject().apply {
-                        put("contents", JSONArray().put(JSONObject().put("parts", contentParts)))
-                        put("generationConfig", JSONObject().apply {
-                            put("responseMimeType", "application/json")
-                            put("temperature", 0.1)
-                        })
-                    }.toString()
-
-                    conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
-
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    if (code in 200..299) {
-                        val endTs = System.currentTimeMillis()
-                        val root = JSONObject(body)
-                        val parts = root.getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-
-                        var answerText = ""
-                        for (i in 0 until parts.length()) {
-                            val part = parts.getJSONObject(i)
-                            if (!part.optBoolean("thought", false) && part.has("text")) {
-                                answerText = part.getString("text")
-                            }
-                        }
-                        if (answerText.isBlank() && parts.length() > 0) {
-                            answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
-                        }
-                        val usage = root.optJSONObject("usageMetadata")
-                        val promptTokens = usage?.optInt("promptTokenCount", 0)?.takeIf { it > 0 }
-                            ?: (prompt.length / 4).coerceAtLeast(1)
-                        val candidateTokens = usage?.optInt("candidatesTokenCount", 0) ?: 0
-                        val thoughtTokens = usage?.optInt("thoughtsTokenCount", 0) ?: 0
-                        val outputTokens = (candidateTokens + thoughtTokens).takeIf { it > 0 }
-                            ?: (answerText.length / 4).coerceAtLeast(1)
-                        val totalTokens = usage?.optInt("totalTokenCount", 0)?.takeIf { it > 0 }
-                            ?: (promptTokens + outputTokens)
-                        return@withContext LlmCallResult(
-                            jsonText = extractJsonObject(answerText),
-                            inputTokens = promptTokens,
-                            outputTokens = outputTokens,
-                            totalTokens = totalTokens,
-                            estimatedCostUsd = LlmPricing.estimateCostUsdForModel(modelId, promptTokens, outputTokens),
-                            modelName = modelId,
-                            processingStartTs = startTs,
-                            processingEndTs = endTs
-                        )
-                    }
-
-                    lastError = IllegalStateException("Gemini ($modelId) HTTP $code: ${body.take(350)}")
-                    if (code != 503 && code != 429) throw lastError
-                } catch (ex: java.net.SocketTimeoutException) {
-                    lastError = ex
+        for (modelId in modelCandidates) {
+            try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("x-goog-api-key", apiKey.trim())
+                    connectTimeout = 10_000
+                    readTimeout = 25_000
+                    doOutput = true
                 }
+
+                val requestBody = JSONObject().apply {
+                    put("contents", JSONArray().put(JSONObject().put("parts", contentParts)))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseMimeType", "application/json")
+                        put("temperature", 0.1)
+                    })
+                }.toString()
+
+                conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code in 200..299) {
+                    val endTs = System.currentTimeMillis()
+                    val root = JSONObject(body)
+                    val parts = root.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+
+                    var answerText = ""
+                    for (i in 0 until parts.length()) {
+                        val part = parts.getJSONObject(i)
+                        if (!part.optBoolean("thought", false) && part.has("text")) {
+                            answerText = part.getString("text")
+                        }
+                    }
+                    if (answerText.isBlank() && parts.length() > 0) {
+                        answerText = parts.getJSONObject(parts.length() - 1).optString("text", "")
+                    }
+                    val usage = root.optJSONObject("usageMetadata")
+                    val promptTokens = usage?.optInt("promptTokenCount", 0)?.takeIf { it > 0 }
+                        ?: (prompt.length / 4).coerceAtLeast(1)
+                    val candidateTokens = usage?.optInt("candidatesTokenCount", 0) ?: 0
+                    val thoughtTokens = usage?.optInt("thoughtsTokenCount", 0) ?: 0
+                    val outputTokens = (candidateTokens + thoughtTokens).takeIf { it > 0 }
+                        ?: (answerText.length / 4).coerceAtLeast(1)
+                    val totalTokens = usage?.optInt("totalTokenCount", 0)?.takeIf { it > 0 }
+                        ?: (promptTokens + outputTokens)
+                    return@withContext LlmCallResult(
+                        jsonText = extractJsonObject(answerText),
+                        inputTokens = promptTokens,
+                        outputTokens = outputTokens,
+                        totalTokens = totalTokens,
+                        estimatedCostUsd = LlmPricing.estimateCostUsdForModel(modelId, promptTokens, outputTokens),
+                        modelName = modelId,
+                        processingStartTs = startTs,
+                        processingEndTs = endTs
+                    )
+                }
+
+                if (code == 429) {
+                    sawQuotaError = true
+                }
+                lastError = IllegalStateException("Gemini ($modelId) HTTP $code: ${body.take(240)}")
+                // Roll over to next candidate on quota (429), overloaded (503), or unavailable model (404)
+                if (code != 429 && code != 503 && code != 404) {
+                    throw lastError
+                }
+            } catch (ex: java.net.SocketTimeoutException) {
+                lastError = ex
             }
         }
 
+        if (sawQuotaError) {
+            throw IllegalStateException("Gemini free-tier quota exceeded across cloud models. Resets at midnight PT, or add a billing account in Google AI Studio.")
+        }
         throw lastError ?: IllegalStateException("Gemini API request failed.")
     }
 }
@@ -231,7 +246,22 @@ class HybridLlmTransport(
     override suspend fun generateJsonWithMetrics(mode: AiEngineMode, apiKey: String, prompt: String): LlmCallResult {
         return when (mode) {
             AiEngineMode.ON_DEVICE_NANO -> nanoTransport.generateJsonWithMetrics(mode, apiKey, prompt)
-            AiEngineMode.CLOUD_FLASH_LITE -> cloudTransport.generateJsonWithMetrics(mode, apiKey, prompt)
+            AiEngineMode.CLOUD_FLASH_LITE -> {
+                try {
+                    cloudTransport.generateJsonWithMetrics(mode, apiKey, prompt)
+                } catch (cloudEx: Exception) {
+                    logger.warn(
+                        "LlmTransport",
+                        "Cloud Gemini failed; falling back automatically to On-Device Gemini Nano",
+                        mapOf("error" to (cloudEx.message ?: "unknown"))
+                    )
+                    try {
+                        nanoTransport.generateJsonWithMetrics(AiEngineMode.ON_DEVICE_NANO, apiKey, prompt)
+                    } catch (_: Exception) {
+                        throw cloudEx
+                    }
+                }
+            }
         }
     }
 }
@@ -498,11 +528,15 @@ class LlmSemanticEngine(
             .ifEmpty { listOf("Self") }
 
         val (actionType, details) = when {
+            listOf("刷牙", "擦牙", "brush", "teeth").any { lower.contains(it) } -> "Brushing" to "Teeth"
+            listOf("沖涼", "洗澡", "shower", "bath").any { lower.contains(it) } -> "Showering" to "Shower"
             listOf("瞓", "睡", "sleep", "nap", "bed").any { lower.contains(it) } -> "Sleeping" to "Sleep"
             listOf("奶", "feed", "milk", "餵").any { lower.contains(it) } -> "Feeding" to "Milk"
+            listOf("煮", "cook", "整飯").any { lower.contains(it) } -> "Cooking" to cleaned.take(28)
             listOf("食", "eat", "breakfast", "lunch", "dinner").any { lower.contains(it) } -> "Eating" to cleaned.take(28)
             listOf("玩", "play", "lego", "minecraft").any { lower.contains(it) } -> "Playing" to cleaned.take(28)
             listOf("廁所", "屙", "restroom", "toilet").any { lower.contains(it) } -> "Restroom" to "Restroom"
+            listOf("揸車", "開車", "drive", "driving").any { lower.contains(it) } -> "Driving" to cleaned.take(28)
             listOf("工", "work", "meeting", "code", "coding").any { lower.contains(it) } -> "Work" to cleaned.take(28)
             else -> "Activity" to cleaned.take(28).ifBlank { "Activity" }
         }

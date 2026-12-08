@@ -210,7 +210,6 @@ class RecommendationEngine(
     ): Result<List<RecommendationItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val processingStartTs = System.currentTimeMillis()
-            val modelId = "gemini-3.5-flash-lite"
             val personById = persons.associateBy { it.id }
             val personByName = persons.associateBy { it.name.lowercase() }
             val includedLowerNames = mutableSetOf<String>()
@@ -317,34 +316,64 @@ class RecommendationEngine(
                 $factsJson
             """.trimIndent()
 
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("x-goog-api-key", apiKey.trim())
-                connectTimeout = 10_000
-                readTimeout = 25_000
-                doOutput = true
+            val modelCandidates = listOf(
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-4-hydrogen"
+            )
+            var usedModelId = modelCandidates.first()
+            var body = ""
+            var lastError: Exception? = null
+            var sawQuota = false
+
+            for (candidate in modelCandidates) {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("x-goog-api-key", apiKey.trim())
+                    connectTimeout = 10_000
+                    readTimeout = 25_000
+                    doOutput = true
+                }
+
+                val requestBody = JSONObject().apply {
+                    put("contents", JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                    ))
+                    put("generationConfig", JSONObject().apply {
+                        put("responseMimeType", "application/json")
+                        put("temperature", 0.2)
+                    })
+                }.toString()
+
+                conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val respBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code in 200..299) {
+                    usedModelId = candidate
+                    body = respBody
+                    break
+                }
+                if (code == 429) sawQuota = true
+                lastError = IllegalStateException("Gemini ($candidate) HTTP $code: ${respBody.take(240)}")
+                if (code != 429 && code != 503 && code != 404) {
+                    throw lastError
+                }
             }
 
-            val requestBody = JSONObject().apply {
-                put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                ))
-                put("generationConfig", JSONObject().apply {
-                    put("responseMimeType", "application/json")
-                    put("temperature", 0.2)
-                })
-            }.toString()
-
-            conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("Gemini API HTTP $code: ${body.take(400)}")
+            if (body.isBlank()) {
+                if (sawQuota) {
+                    throw IllegalStateException("Gemini free-tier daily quota reached across models. Resets at midnight PT, or add a billing account in Google AI Studio.")
+                }
+                throw lastError ?: IllegalStateException("Gemini Research AI request failed.")
             }
+
+            val modelId = usedModelId
 
             val processingEndTs = System.currentTimeMillis()
             val root = JSONObject(body)

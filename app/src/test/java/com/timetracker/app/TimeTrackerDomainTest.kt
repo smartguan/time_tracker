@@ -704,5 +704,32 @@ class TimeTrackerDomainTest {
         assertEquals("Sleeping", fallback.actionType)
         assertEquals("Sleep", fallback.details)
         assertEquals(listOf("Self"), fallback.people)
+
+        val brushFallback = engine.buildOfflineFallbackStart(
+            rawTranscript = "刷牙",
+            existingPersons = emptyList(),
+            capturedAtMs = twoAmDec8.toInstant().toEpochMilli()
+        )
+        assertEquals("Brushing", brushFallback.actionType)
+        assertEquals("Teeth", brushFallback.details)
+    }
+
+    @Test
+    fun hybridTransport_fallsBackToNanoWhenCloudQuotaExceeded() = runTest {
+        val failingCloud = object : LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String {
+                throw IllegalStateException("Gemini free-tier quota exceeded (HTTP 429)")
+            }
+        }
+        val workingNano = object : LlmTransport {
+            override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String =
+                """{"intent":"START","people":["Self"],"actionType":"Brushing","details":"Teeth"}"""
+        }
+        val hybrid = com.timetracker.app.domain.HybridLlmTransport(
+            nanoTransport = workingNano,
+            cloudTransport = failingCloud
+        )
+        val result = hybrid.generateJsonWithMetrics(AiEngineMode.CLOUD_FLASH_LITE, "test-key", "刷牙")
+        assertTrue(result.jsonText.contains("Brushing"))
     }
 }
