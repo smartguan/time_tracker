@@ -306,6 +306,7 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         viewModelScope.launch {
+            runCatching { app.semanticEngine.sanitizeConflictingPersonAliases() }
             runCatching { app.semanticEngine.pruneUnreferencedPersons() }
         }
     }
@@ -728,17 +729,28 @@ class TimeTrackerViewModel(application: Application) : AndroidViewModel(applicat
 
         viewModelScope.launch {
             runCatching {
-                val target = store.getActivities().firstOrNull { it.id == activityId } ?: return@launch
+                val allActivities = store.getActivities()
+                val target = allActivities.firstOrNull { it.id == activityId } ?: return@launch
+                val allPersonsSnapshot = store.getPersons()
                 val resolvedPersons = app.semanticEngine.resolveOrCreatePersons(parsedNewPeople)
 
-                // Learn phonetic ASR alias only on 1-to-1 person renames (e.g. "barbie" -> Bobby)
+                // Learn phonetic ASR alias ONLY when reassigning from an unconfigured ASR typo
+                // (e.g. "barbie" -> Bobby), NEVER when reassigning between two real people (e.g. Chloe -> Bobby).
                 val oldPeopleList = parsePeopleNames(oldPeopleLabel)
                 if (oldPeopleList.size == 1 && resolvedPersons.size == 1) {
-                    val oldNorm = oldPeopleList.first().lowercase(Locale.ROOT)
+                    val oldNorm = oldPeopleList.first().trim().lowercase(Locale.ROOT)
                     val targetPerson = resolvedPersons.first()
-                    if (!oldNorm.equals(targetPerson.name, ignoreCase = true)) {
-                        val mergedAliases = (targetPerson.aliases + oldNorm).distinct()
-                        store.upsertPerson(targetPerson.copy(aliases = mergedAliases))
+                    if (oldNorm.isNotBlank() && !oldNorm.equals(targetPerson.name, ignoreCase = true)) {
+                        val oldPerson = allPersonsSnapshot.firstOrNull { it.name.equals(oldNorm, ignoreCase = true) }
+                        val isRealConfiguredPerson = oldPerson != null && (
+                            oldPerson.relationshipToUser.isNotBlank() ||
+                                oldPerson.profilePic != null ||
+                                allActivities.any { it.id != activityId && oldPerson.id in it.personIds }
+                            )
+                        if (!isRealConfiguredPerson) {
+                            val mergedAliases = (targetPerson.aliases + oldNorm).distinct()
+                            store.upsertPerson(targetPerson.copy(aliases = mergedAliases))
+                        }
                     }
                 }
 

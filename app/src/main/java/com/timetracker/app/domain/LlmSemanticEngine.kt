@@ -589,10 +589,14 @@ class LlmSemanticEngine(
 
         for (rawName in normalizedNames) {
             val isSelfRef = rawName.equals("Self", ignoreCase = true)
-            val match = existing.firstOrNull { person ->
+            // Pass 1: exact Self relationship or exact person name ALWAYS wins over aliases
+            val exactMatch = existing.firstOrNull { person ->
                 (isSelfRef && person.relationshipToUser.equals("Self", ignoreCase = true)) ||
-                    person.name.equals(rawName, ignoreCase = true) ||
-                    person.aliases.any { it.equals(rawName, ignoreCase = true) }
+                    person.name.equals(rawName, ignoreCase = true)
+            }
+            // Pass 2: fallback to learned phonetic alias only when no person has that exact name
+            val match = exactMatch ?: existing.firstOrNull { person ->
+                person.aliases.any { it.equals(rawName, ignoreCase = true) }
             }
             if (match != null) {
                 if (resolved.none { it.id == match.id }) resolved.add(match)
@@ -614,6 +618,32 @@ class LlmSemanticEngine(
             }
         }
         return resolved
+    }
+
+    /**
+     * Auto-heals any polluted aliases where another real person's name (e.g. "chloe") was
+     * accidentally added to someone else's aliases (e.g. Bobby) during an earlier reassignment.
+     */
+    suspend fun sanitizeConflictingPersonAliases(): Int {
+        val allPersons = store.getPersons()
+        if (allPersons.size < 2) return 0
+        val allLowerNames = allPersons.map { it.name.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+        var cleanedCount = 0
+        for (person in allPersons) {
+            val selfLower = person.name.trim().lowercase(Locale.ROOT)
+            val filtered = person.aliases.filterNot { alias ->
+                val a = alias.trim().lowercase(Locale.ROOT)
+                a in allLowerNames && a != selfLower
+            }
+            if (filtered.size != person.aliases.size) {
+                store.upsertPerson(person.copy(aliases = filtered))
+                cleanedCount += (person.aliases.size - filtered.size)
+            }
+        }
+        if (cleanedCount > 0) {
+            logger.info("PersonStore", "Removed conflicting person-name aliases", mapOf("removedAliases" to cleanedCount))
+        }
+        return cleanedCount
     }
 
     /**

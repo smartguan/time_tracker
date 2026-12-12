@@ -775,4 +775,44 @@ class TimeTrackerDomainTest {
         ).getOrThrow()
         assertEquals(VoiceIntent.END, bareDone.intent)
     }
+
+    @Test
+    fun exactPersonName_winsOverConflictingAliasAndSanitizerHealsStore() = runTest {
+        val store = InMemoryAttentionStore()
+        // Simulate polluted state: Bobby appears first in persons.json with "chloe" accidentally in aliases
+        val bobby = PersonDocument(
+            id = "p-bobby",
+            name = "Bobby",
+            relationshipToUser = "Son",
+            aliases = listOf("barbie", "chloe")
+        )
+        val chloe = PersonDocument(
+            id = "p-chloe",
+            name = "Chloe",
+            relationshipToUser = "Daughter"
+        )
+        store.upsertPerson(bobby)
+        store.upsertPerson(chloe)
+
+        val engine = LlmSemanticEngine(
+            store = store,
+            transport = object : LlmTransport {
+                override suspend fun generateJson(mode: AiEngineMode, apiKey: String, prompt: String): String = "{}"
+            }
+        )
+
+        // Exact name "Chloe" MUST resolve to Chloe (p-chloe), NOT Bobby!
+        val resolvedChloe = engine.resolveOrCreatePersons(listOf("Chloe"))
+        assertEquals(listOf("p-chloe"), resolvedChloe.map { it.id })
+
+        // Genuine phonetic alias "Barbie" still resolves to Bobby
+        val resolvedBarbie = engine.resolveOrCreatePersons(listOf("Barbie"))
+        assertEquals(listOf("p-bobby"), resolvedBarbie.map { it.id })
+
+        // Sanitizer removes conflicting real person name "chloe" from Bobby's aliases but preserves "barbie"
+        val removed = engine.sanitizeConflictingPersonAliases()
+        assertEquals(1, removed)
+        val healedBobby = store.getPersons().first { it.id == "p-bobby" }
+        assertEquals(listOf("barbie"), healedBobby.aliases)
+    }
 }
